@@ -1,0 +1,12 @@
+[package]
+name = "herdr-image-paste"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+arboard = "3.7"
+png = "0.18"
+
+[profile.release]
+strip = true
