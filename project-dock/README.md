@@ -7,8 +7,11 @@ A herdr-app sidebar where a **project and its space are one thing**. A fork of
   leaves the project there, dimmed, ready to start again.
 - A project with one open space shows that space's agents and plain terminals right
   under it; a click on the project shows its space, the chevron folds it.
-- That list goes by tab, in the tab bar's order: a split tab is one group row with its
-  panes under it. Drag a row (or a group) onto another to move its tab there.
+- That list goes by tab, in the tab bar's order: a split tab is a **Group** row (its
+  name when it has one) with one icon per program in it and its panes under it. Its
+  chevron folds them, its X closes the whole tab (twice, as any X), and right-click
+  has Rename… (the tab's name) and Close. Drag a row (or a group) onto another to
+  move its tab there.
 - An **X** (on hover) on an agent's or terminal's row closes it on a second click
   within 3 seconds (the row then reads "Click × again to close"), so a stray click
   doesn't end any work.

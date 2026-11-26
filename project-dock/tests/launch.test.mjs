@@ -1,5 +1,5 @@
 // node tests/launch.test.mjs: which agent a project's + starts, and where.
-import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals, closeCommand, tabEntries, moveTarget } from "../mod/projects.js";
+import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals, closeCommand, tabEntries, moveTarget, groupPrograms, closeTabCommand } from "../mod/projects.js";
 
 let bad = 0, count = 0;
 const check = (what, got, want) => {
@@ -83,6 +83,18 @@ check("down onto the last", moveTarget(space, "T2", "T3"), { id: "T2", index: 3 
 check("up onto the first", moveTarget(space, "T3", "T2"), { id: "T3", index: 1 });
 check("onto itself: nothing", moveTarget(space, "T1", "T1"), null);
 check("unknown tab: nothing", moveTarget(space, "T1", "Q"), null);
+
+// A group's icons: one per program in it, in pane order, none twice.
+const prog = (key) => ({ program: { key, name: key, icon: `icons/${key}.svg` } });
+check("two claudes and a codex", groupPrograms([prog("claude"), prog("claude"), prog("codex")]).map((p) => p.key), ["claude", "codex"]);
+check("a terminal and codex", groupPrograms([prog("pwsh"), prog("codex")]).map((p) => p.key), ["pwsh", "codex"]);
+check("no program: left out", groupPrograms([{ program: null }, prog("codex")]).map((p) => p.key), ["codex"]);
+
+// Closing a group closes its tab; the last tab of its space closes the space, unasked.
+const two = [{ id: "S1", tabs: [{ id: "A" }, { id: "B" }] }, { id: "S2", tabs: [{ id: "C" }] }];
+check("one of several tabs", closeTabCommand("A", two), ["tab.close", { id: "A", confirmed: true }]);
+check("last tab of its space", closeTabCommand("C", two), ["space.close", { id: "S2", confirmed: true }]);
+check("unknown tab", closeTabCommand("Q", two), ["tab.close", { id: "Q", confirmed: true }]);
 
 console.log(bad ? `${bad} of ${count} failed` : `all ${count} passed`);
 process.exit(bad ? 1 : 0);

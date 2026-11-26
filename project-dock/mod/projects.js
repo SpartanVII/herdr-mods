@@ -247,6 +247,26 @@ export function moveTarget(space, from, to) {
   return i < 0 || j < 0 || i === j ? null : { id: from, index: j + 1 };
 }
 
+// A group's programs (a split tab's): one per program key, in pane order, none twice,
+// for its icons. Panes without a program are left out.
+export function groupPrograms(ps) {
+  const seen = new Set(), out = [];
+  for (const p of ps) {
+    const prog = p.program;
+    if (!prog?.key || seen.has(prog.key)) continue;
+    seen.add(prog.key);
+    out.push(prog);
+  }
+  return out;
+}
+
+// The command that closes a group's tab: the space when it's its last tab, confirmed
+// (the project stays in the list); else the tab, confirmed. `sps`: spaces().
+export function closeTabCommand(tab, sps) {
+  const space = sps.find((s) => (s.tabs ?? []).some((c) => c.id === tab));
+  return space && space.tabs.length === 1 ? ["space.close", { id: space.id, confirmed: true }] : ["tab.close", { id: tab, confirmed: true }];
+}
+
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // The most urgent status among a project's spaces, as Herdr ranks them.
 export function urgent(statuses) {

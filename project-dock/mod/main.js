@@ -18,7 +18,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props, home, readTextFile } from "herdr";
 import { agentRow, subRow, shellRow, tabRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
 import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced, agentFor, liveSpace, plainTerminals, tabEntries, moveTarget } from "./projects.js";
-import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown, closePane } from "./overlay.js";
+import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown, closePane, closeTab } from "./overlay.js";
 
 // A short stable id for an element from any string (a project's key).
 const hash = (s) => [...String(s)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261).toString(36);
@@ -95,6 +95,8 @@ export default class Spaces extends View {
     this.closed = new Set(JSON.parse(localStorage.getItem("projects.folded") ?? "[]"));
     // A space's agents show under it unless folded here; when each last changed state.
     this.shut = new Set(JSON.parse(localStorage.getItem("agents.folded") ?? "[]"));
+    // Groups (split tabs) whose panes are folded here.
+    this.foldedTabs = new Set(JSON.parse(localStorage.getItem("tabs.folded") ?? "[]"));
     // Spaces pinned to the top of their project (of the loose spaces, out of one).
     this.pins = new Set(JSON.parse(localStorage.getItem("pins") ?? "[]"));
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
@@ -652,7 +654,14 @@ export default class Spaces extends View {
     return entries.flatMap(({ tab, panes: ps }) => {
       const drag = this.tabDrag(w, tab, t);
       if (ps.length === 1) return paneRows(ps[0], false, drag);
-      return [tabRow(tab, ps.length, t, { inset, drag }), ...ps.flatMap((p) => paneRows(p, true, null))];
+      const folded = this.foldedTabs.has(tab.id);
+      const fold = (cx) => {
+        folded ? this.foldedTabs.delete(tab.id) : this.foldedTabs.add(tab.id);
+        localStorage.setItem("tabs.folded", JSON.stringify([...this.foldedTabs]));
+        cx.notify();
+      };
+      const close = this.closer(tab.id, () => closeTab(tab.id));
+      return [tabRow(tab, ps, t, { inset, drag, close, folded, fold }), ...(folded ? [] : ps.flatMap((p) => paneRows(p, true, null)))];
     });
   }
 
@@ -681,9 +690,9 @@ export default class Spaces extends View {
     };
   }
 
-  // A row's X: closes the pane and ends its terminal, on a second click within 3
-  // seconds, so a stray click doesn't end any work.
-  closer(pane) {
+  // A row's X: closes its pane (or with `action`, a group's tab), on a second click
+  // within 3 seconds, so a stray click doesn't end any work. `pane`: the row's key.
+  closer(pane, action = () => closePane(pane)) {
     const armed = this.armed?.pane === pane && Date.now() - this.armed.at < 3000;
     return {
       shown: this.hoveredRow === pane || armed,
@@ -692,7 +701,7 @@ export default class Spaces extends View {
       click: (cx) => {
         if (!armed) { this.armed = { pane, at: Date.now() }; cx.notify(); return; }
         this.armed = null;
-        closePane(pane);
+        action();
         cx.notify();
       },
     };

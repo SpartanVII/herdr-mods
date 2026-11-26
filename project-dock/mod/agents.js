@@ -5,7 +5,8 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run } from "herdr";
-import { openPaneMenu } from "./overlay.js";
+import { openPaneMenu, openTabMenu } from "./overlay.js";
+import { groupPrograms } from "./projects.js";
 import { session } from "./session.js";
 import { duration, kidStatus } from "./agents-data.js";
 export { duration, kidStatus, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents-data.js";
@@ -59,21 +60,31 @@ const press = (drag) => (_e, cx) => { drag?.down(); cx.stop_propagation(); };
 const tap = (drag, action) => (_e, cx) => { cx.stop_propagation(); drag?.cancel(cx); action(); };
 const dragged = (el, drag) => (drag ? drag.decorate(el) : el);
 
-// A split tab's row, over its panes: its name when it has one, else "Split", and how
-// many panes. A click shows the tab.
-export function tabRow(tab, count, t, { inset = false, drag = null } = {}) {
-  const row = h_flex().id(`space-tab-${tab.id}`).h(24).flex_none().pl(left(inset, false)).pr(8).gap(7).items_center().rounded(6)
+// A group's row (a split tab's), over its panes: a chevron folding them, the most
+// urgent state in it, one icon per program in it (none twice), its name when it has
+// one, else "Group", and how many panes. A click shows the tab, right-click for its
+// menu (Rename…, Close), and its X closes the whole tab.
+export function tabRow(tab, ps, t, { inset = false, drag = null, close = null, folded = false, fold = null } = {}) {
+  const icons = groupPrograms(ps).map((p) => icon(p, 13, t.muted) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted));
+  const row = h_flex().id(`space-tab-${tab.id}`).h(24).flex_none().pl(left(inset, false) - 14).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .when(tab.active, (el) => el.bg(t.selected))
     .when(!tab.active, (el) => el.hover((st) => st.bg(t.hover)))
     .on_mouse_down("left", press(drag))
     .on_click(tap(drag, () => run("tab.select", { id: tab.id })))
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openTabMenu(tab.id); })
+    .child(div().id(`space-tab-fold-${tab.id}`).flex_none().rounded(3).hover((st) => st.bg(t.hover))
+      .tooltip(folded ? "Show its panes" : "Hide its panes")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); fold?.(cx); })
+      .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).text_color(t.dim)))
     .child(tab.status ? light(tab.status, t) : div().w(8).flex_none())
-    .child(svg("mods/project-dock/icons/panels-top-left.svg").size(13).flex_none().text_color(t.muted))
+    .child(h_flex().flex_none().gap(3).items_center().children(icons))
     .child(div().min_w(0).flex_1().truncate().text_color(tab.active ? t.foreground : t.muted).when(tab.active, (el) => el.font_medium())
-      .child(tab.named ? tab.name : "Split"))
-    .child(div().flex_none().text_size(11).text_color(t.dim).child(`${count} panes`));
-  return dragged(row, drag);
+      .child(tab.named ? tab.name : "Group"))
+    .child(div().flex_none().text_size(11).text_color(t.dim).child(`${ps.length} panes`));
+  return dragged(withClose(row, `space-tab-close-${tab.id}`, t, close), drag);
 }
 
 // One agent's row; `inset` matches its space's row inside a project.

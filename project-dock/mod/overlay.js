@@ -1,7 +1,9 @@
 // The sidebar's own popups, opened as overlays of this mod (props.role):
 //   "project-menu"  a project's right-click menu: New agent here, Choose agent…,
 //                   Edit project…, Remove project
-//   "rename"        an agent's or terminal's name (empty: the conversation's again)
+//   "tab-menu"      a group's (a split tab's) right-click menu: Rename…, Close
+//   "rename"        an agent's or terminal's name (empty: the conversation's again),
+//                   or a group's (props.tab; empty: "Group" again)
 //   "agent-menu"    the agents a project can start (its ▾): a click starts one, the
 //                   star makes it the project's default
 //   "edit"          a project's name and folder
@@ -13,7 +15,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces, terminals } from "herdr";
 import { session } from "./session.js";
-import { projectList, addProject, removeProject, editProject, taken, closeCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
+import { projectList, addProject, removeProject, editProject, taken, closeCommand, closeTabCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
 
 export const STORE = "project-dock.projects";
 // Projects kept by Paddock, read until this mod writes its own list.
@@ -70,6 +72,7 @@ export class Overlay {
     this.handle = cx.focus_handle();
     if (p.role === "project-menu") { this.handle.focus(); return; }
     if (p.role === "agent-menu") { this.handle.focus(); this.loadAgents(cx); return; }
+    if (p.role === "tab-menu") { this.handle.focus(); return; }
     const was = p.role === "edit" ? project(p.machine, p.id) : null;
     const field = (value, placeholder) => {
       const input = InputState.new({ value, placeholder });
@@ -79,7 +82,7 @@ export class Overlay {
       return input;
     };
     if (p.role === "rename") {
-      const { name, placeholder } = paneNames(p.pane);
+      const { name, placeholder } = p.tab ? tabNames(p.tab) : paneNames(p.pane);
       this.name = field(name, placeholder);
       this.path = null;
     } else {
@@ -94,10 +97,20 @@ export class Overlay {
     cx.timer.after(600, () => first.focus());
   }
 
+  // A group's menu: Rename… (the tab's name, shown in the tab bar too) and Close (the
+  // whole tab, its panes too).
+  tabItems() {
+    const { tab } = props();
+    return [
+      { label: "Rename…", icon: "square-pen", run: () => openRenameTab(tab) },
+      { label: "Close", icon: "x", line: true, run: () => closeTab(tab) },
+    ];
+  }
+
   // The items of whichever menu this is.
   menuItems() {
     const role = props().role;
-    return role === "agent-menu" ? this.agentItems() : this.items();
+    return role === "agent-menu" ? this.agentItems() : role === "tab-menu" ? this.tabItems() : this.items();
   }
 
   items() {
@@ -168,7 +181,14 @@ export class Overlay {
   submit(cx) {
     const p = props();
     // pane.rename with "" leaves the pane unnamed: the conversation's name shows again.
-    if (p.role === "rename") { run("pane.rename", { pane: p.pane, name: this.name.value().trim() }); closeOverlay(p.overlay); return; }
+    // tab.rename with "" gives the tab its automatic name again: "Group" shows.
+    if (p.role === "rename") {
+      const name = this.name.value().trim();
+      if (p.tab) run("tab.rename", { id: p.tab, name });
+      else run("pane.rename", { pane: p.pane, name });
+      closeOverlay(p.overlay);
+      return;
+    }
     if (this.busy) return;
     const path = this.path.value().trim(), name = this.name?.value().trim() ?? "";
     if (!path) { this.error = "Type the folder's path."; cx.notify(); return; }
@@ -229,7 +249,7 @@ export class Overlay {
 
   render() {
     const t = theme(), p = props();
-    if (p.role === "project-menu" || p.role === "agent-menu") return this.menuView(t, p);
+    if (["project-menu", "agent-menu", "tab-menu"].includes(p.role)) return this.menuView(t, p);
     const edit = p.role === "edit";
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).flex_none().items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
@@ -269,6 +289,18 @@ export function closePane(pane) {
   run(name, args);
 }
 
+// Closes a group's tab, or its space when it's the last tab there (see closeTabCommand).
+export function closeTab(tab) {
+  const [name, args] = closeTabCommand(tab, spaces());
+  run(name, args);
+}
+
+// A group's name given with Rename, and what shows without one.
+export function tabNames(tab) {
+  const c = spaces().flatMap((s) => s.tabs ?? []).find((x) => x.id === tab);
+  return { name: c?.named ? c.name : "", placeholder: "Group" };
+}
+
 export function paneNames(pane) {
   const p = panes().find((x) => x.pane === pane), a = agents().find((x) => x.pane === pane);
   return { name: p?.name ?? "", placeholder: (a && session(a)) || p?.program?.name || "Terminal" };
@@ -285,6 +317,8 @@ export function openPaneMenu(pane, terminal) {
 }
 // Also opened by dock-menu (the terminal right-click menu's Rename): the same size there.
 export const openRename = (pane) => open({ role: "rename", pane }, { kind: "dialog", width: 400, height: 210 });
+export const openTabMenu = (tab) => open({ role: "tab-menu", tab }, { kind: "popup", width: 180, height: 90 });
+export const openRenameTab = (tab) => open({ role: "rename", tab }, { kind: "dialog", width: 400, height: 210 });
 export const openMenu = (machine, id, space = null) => open({ role: "project-menu", machine, id, space }, { kind: "popup", width: 200, height: 150 });
 export const openAgents = (machine, id, space = null) => open({ role: "agent-menu", machine, id, space }, { kind: "popup", width: 260, height: 340 });
 export const openEdit = (machine, id) => open({ role: "edit", machine, id }, { kind: "dialog", width: 460, height: 300 });
