@@ -1,0 +1,63 @@
+// node tests/launch.test.mjs: which agent a project's + starts, and where.
+import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals } from "../mod/projects.js";
+
+let bad = 0, count = 0;
+const check = (what, got, want) => {
+  count++;
+  const g = JSON.stringify(got), w = JSON.stringify(want);
+  if (g !== w) { bad++; console.log(`FAIL ${what}:\n  got  ${g}\n  want ${w}`); }
+};
+
+// The agent a project starts: its own, else the global default, else claude.
+let s = addProject({}, null, "/w/app", { name: "app" });
+const app = () => projectList(s, null)[0];
+check("fallback is claude", FALLBACK_AGENT, "claude");
+check("no defaults: claude", agentFor(app(), null), "claude");
+check("global default", agentFor(app(), "codex"), "codex");
+s = setProjectAgent(s, null, app().id, "pi");
+check("project's own wins", agentFor(app(), "codex"), "pi");
+check("other fields kept", [app().root, app().name], ["/w/app", "app"]);
+s = setProjectAgent(s, null, app().id, null);
+check("cleared: back to global", agentFor(app(), "codex"), "codex");
+check("cleared: no field left", "agent" in app(), false);
+check("unknown project: no change", setProjectAgent(s, null, "nope", "pi"), s);
+check("other machine untouched", setProjectAgent(s, "vps", app().id, "pi"), s);
+
+// The space a project's + adds a tab to: the shown one, else its first main checkout.
+const row = (id, { active = false, linked = false } = {}) => ({ w: { id, active }, g: linked ? { linked: true } : null });
+check("no spaces", liveSpace([]), null);
+check("first main", liveSpace([row("a"), row("b")]), "a");
+check("the shown one", liveSpace([row("a"), row("b", { active: true })]), "b");
+check("main before worktree", liveSpace([row("wt", { linked: true }), row("m")]), "m");
+check("only a worktree", liveSpace([row("wt", { linked: true })]), "wt");
+
+// What runs.
+const known = [{ key: "claude", run: ["claude"] }, { key: "codex", run: ["npx", "codex"] }];
+const p = { root: "/w/app", name: "app" };
+check("open space: a tab there", launchPlan(p, "vps", [row("a")], known, "codex"),
+  ["tab.new", { space: "a", folder: "/w/app", argv: ["npx", "codex"] }]);
+check("no space: a new one named after the project", launchPlan(p, null, [], known, "claude"),
+  ["space.new", { name: "app", folder: "/w/app", machine: "", argv: ["claude"] }]);
+check("no space, remote machine", launchPlan(p, "vps", [], known, "claude")[1].machine, "vps");
+check("terminal: no argv", launchPlan(p, null, [row("a")], known, TERMINAL), ["tab.new", { space: "a", folder: "/w/app" }]);
+check("agent not detected: its key as the program", launchPlan(p, null, [row("a")], [], "claude")[1].argv, ["claude"]);
+
+// The agents found on each machine, kept so a + starts at once.
+const found = [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true, icon: "x" }, { key: "aider", name: "Aider", run: ["aider"], installed: false }];
+let cache = rememberKnown({}, null, found);
+check("kept: installed only, key name run", knownFor(cache, null), [{ key: "claude", name: "Claude Code", run: ["claude"] }]);
+check("other machine: nothing yet", knownFor(cache, "vps"), []);
+check("same again: same cache", rememberKnown(cache, null, found), cache);
+cache = rememberKnown(cache, "vps", found.slice(1));
+check("machines apart", [knownFor(cache, null).length, knownFor(cache, "vps").length], [1, 0]);
+check("no cache", knownFor(undefined, null), []);
+
+// The plain terminals of a space (no agent in them), in pane order.
+const pane = (pane, tab, { terminal = "t" + pane, agent = false, status = null } = {}) =>
+  ({ pane, tab, terminal, status, program: { agent, shell: !agent, name: "pwsh" }, title: "x", name: null, focused: false });
+const ps = [pane("1", "A"), pane("2", "A", { agent: true, status: "idle" }), pane("3", "B"), pane("4", "Z"), pane("5", "A", { terminal: null })];
+check("shells of the space's tabs", plainTerminals(ps, ["A", "B"]).map((p) => p.pane), ["1", "3"]);
+check("no tabs", plainTerminals(ps, []), []);
+
+console.log(bad ? `${bad} of ${count} failed` : `all ${count} passed`);
+process.exit(bad ? 1 : 0);
