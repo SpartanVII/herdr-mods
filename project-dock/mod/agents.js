@@ -91,7 +91,7 @@ export function agentRow(a, t, { inset = false, nested = false, since = 0, now =
     .when(!a.focused, (el) => el.hover((st) => st.bg(t.hover)))
     .on_mouse_down("left", press(drag))
     .on_click(tap(drag, () => run("pane.focus", { pane: a.pane })))
-    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(a.pane); })
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(a.pane, a.address); })
     .child(light(a.status, t))
     .when(Boolean(pic), (el) => el.child(pic))
     // Armed: the row says how to close it, in place of its name.
@@ -148,7 +148,7 @@ export function shellRow(p, t, { inset = false, nested = false, close = null, dr
     .when(!p.focused, (el) => el.hover((st) => st.bg(t.hover)))
     .on_mouse_down("left", press(drag))
     .on_click(tap(drag, () => run("pane.focus", { pane: p.pane })))
-    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(p.pane); })
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(p.pane, p.terminal); })
     .child(div().w(8).flex_none())
     .child(pic)
     // Armed: the row says how to close it, as an agent's does.

@@ -1,17 +1,17 @@
 // The sidebar's own popups, opened as overlays of this mod (props.role):
 //   "project-menu"  a project's right-click menu: New agent here, Choose agent…,
 //                   Edit project…, Remove project
-//   "pane-menu"     an agent's or terminal's right-click menu: Rename…, Close
 //   "rename"        an agent's or terminal's name (empty: the conversation's again)
 //   "agent-menu"    the agents a project can start (its ▾): a click starts one, the
 //                   star makes it the project's default
 //   "edit"          a project's name and folder
 //   "add"           a new project: its name and folder (Choose… opens the system's
 //                   folder picker on this computer; another machine's is typed)
-// Styled like Herdr's menu and prompt.
+// An agent's or terminal's right-click menu is dock-menu, the same one the terminal
+// itself opens (openPaneMenu). Styled like Herdr's menu and prompt.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces } from "herdr";
+import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces, terminals } from "herdr";
 import { session } from "./session.js";
 import { projectList, addProject, removeProject, editProject, taken, closeCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
 
@@ -70,7 +70,6 @@ export class Overlay {
     this.handle = cx.focus_handle();
     if (p.role === "project-menu") { this.handle.focus(); return; }
     if (p.role === "agent-menu") { this.handle.focus(); this.loadAgents(cx); return; }
-    if (p.role === "pane-menu") { this.handle.focus(); return; }
     const was = p.role === "edit" ? project(p.machine, p.id) : null;
     const field = (value, placeholder) => {
       const input = InputState.new({ value, placeholder });
@@ -95,20 +94,10 @@ export class Overlay {
     cx.timer.after(600, () => first.focus());
   }
 
-  // An agent's or terminal's menu. Rename opens this mod's own dialog (Herdr's prompt
-  // adds a hint of its own); Close is a deliberate choice, asked no more.
-  paneItems() {
-    const { pane } = props();
-    return [
-      { label: "Rename…", icon: "square-pen", run: () => openRename(pane) },
-      { label: "Close", icon: "x", line: true, run: () => closePane(pane) },
-    ];
-  }
-
   // The items of whichever menu this is.
   menuItems() {
     const role = props().role;
-    return role === "agent-menu" ? this.agentItems() : role === "pane-menu" ? this.paneItems() : this.items();
+    return role === "agent-menu" ? this.agentItems() : this.items();
   }
 
   items() {
@@ -240,7 +229,7 @@ export class Overlay {
 
   render() {
     const t = theme(), p = props();
-    if (p.role === "project-menu" || p.role === "agent-menu" || p.role === "pane-menu") return this.menuView(t, p);
+    if (p.role === "project-menu" || p.role === "agent-menu") return this.menuView(t, p);
     const edit = p.role === "edit";
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).flex_none().items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
@@ -284,7 +273,16 @@ export function paneNames(pane) {
   const p = panes().find((x) => x.pane === pane), a = agents().find((x) => x.pane === pane);
   return { name: p?.name ?? "", placeholder: (a && session(a)) || p?.program?.name || "Terminal" };
 }
-export const openPaneMenu = (pane) => open({ role: "pane-menu", pane }, { kind: "popup", width: 180, height: 90 });
+// dock-menu's pane items, as when the terminal itself is right-clicked. Its height
+// fits them: Rename, Split right, Split down, Zoom, the right-click switch, Send back
+// (a kept sub-agent only) and, after a line, Close pane.
+export function openPaneMenu(pane, terminal) {
+  const all = terminals();
+  const term = all.find((x) => x.address === terminal);
+  const parent = term?.parent && all.some((x) => x.address === term.parent);
+  const items = 5 + (term ? 1 : 0) + (parent ? 1 : 0);
+  return openOverlay({ mod: "dock-menu", kind: "popup", width: 220, height: items * 31 + 9 + 10, props: { tab: "pane", target: { pane, terminal } } });
+}
 // Also opened by dock-menu (the terminal right-click menu's Rename): the same size there.
 export const openRename = (pane) => open({ role: "rename", pane }, { kind: "dialog", width: 400, height: 210 });
 export const openMenu = (machine, id, space = null) => open({ role: "project-menu", machine, id, space }, { kind: "popup", width: 200, height: 150 });

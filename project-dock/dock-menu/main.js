@@ -5,6 +5,7 @@
 // project-dock's copy: "Rename" opens project-dock's rename dialog (it shows the
 // current name and the conversation's), not Herdr's prompt; "Close pane" closes the
 // space, unasked, when the pane is its last one (projects stay in project-dock's list).
+// project-dock's agent and terminal rows open this menu too (its openPaneMenu).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
