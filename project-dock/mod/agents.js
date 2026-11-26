@@ -29,23 +29,44 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
+// A row's X (on hover): closes its pane and ends its terminal. `close`: { shown,
+// armed, hover(on, cx), click(cx) } from the sidebar; armed asks for a second click.
+function closeButton(id, t, close) {
+  return div().id(id).flex_none().p(2).rounded(4).cursor_pointer()
+    .text_color(close.armed ? t.blocked : t.dim)
+    .when(close.armed, (el) => el.bg(t.hover))
+    .hover((st) => st.bg(t.hover).text_color(close.armed ? t.blocked : t.foreground))
+    .tooltip(close.armed ? "Click again to close" : "Close")
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_mouse_up("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => { cx.stop_propagation(); close.click(cx); })
+    .child(svg("mods/workspace-chrome/x.svg").size(11));
+}
+const withClose = (el, id, t, close) => (close
+  ? el.on_hover((on, cx) => close.hover(on, cx)).when(close.shown, (row) => row.child(closeButton(id, t, close)))
+  : el);
+
 // One agent's row; `inset` matches its space's row inside a project.
-export function agentRow(a, t, { inset = false, since = 0, now = Date.now() } = {}) {
+export function agentRow(a, t, { inset = false, since = 0, now = Date.now(), close = null } = {}) {
   const { name, session: s } = label(a);
   const pic = icon(a.program, 13, t.muted);
-  return h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
+  // Named by its conversation (as the Agents list does), else by its program; the
+  // program shows as its icon and in the tooltip.
+  const text = s || name;
+  const row = h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
+    .tooltip(s ? `${name} · ${s}` : name)
     .when(a.focused, (el) => el.bg(t.selected))
     .when(!a.focused, (el) => el.hover((st) => st.bg(t.hover)))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
     .child(light(a.status, t))
     .when(Boolean(pic), (el) => el.child(pic))
-    .child(div().flex_none().max_w(110).truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(name))
-    .when(Boolean(s), (el) => el.child(div().flex_none().text_color(t.dim).child("·"))
-      .child(div().min_w(0).flex_1().truncate().text_color(t.muted).child(s)))
-    .when(!s, (el) => el.child(div().flex_1()))
-    .when(since > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))));
+    // Armed: the row says how to close it, in place of its name.
+    .when(Boolean(close?.armed), (el) => el.child(div().min_w(0).flex_1().truncate().text_color(t.blocked).child("Click × again to close")))
+    .when(!close?.armed, (el) => el.child(div().min_w(0).flex_1().truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(text)))
+    .when(since > 0 && !close?.armed, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))));
+  return withClose(row, `space-agent-close-${a.address}`, t, close);
 }
 
 const treeLines = (lines, t) => lines.map((l) => div().self_start().mt(-4).w(9).h(15).mr(3).flex_none()
@@ -83,11 +104,11 @@ export function subRow(item, t, { inset = false, listed, parent, now = Date.now(
 
 // A plain terminal's row (a shell, an editor: no agent in it), as an agent's without
 // its light: what it runs and its title. A click goes to it.
-export function shellRow(p, t, { inset = false } = {}) {
+export function shellRow(p, t, { inset = false, close = null } = {}) {
   const pic = icon(p.program, 13, t.muted) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted);
   const name = p.name || p.program?.name || "Terminal";
   const title = p.title && p.title !== name ? p.title : "";
-  return h_flex().id(`space-shell-${p.pane}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
+  const row = h_flex().id(`space-shell-${p.pane}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .when(p.focused, (el) => el.bg(t.selected))
     .when(!p.focused, (el) => el.hover((st) => st.bg(t.hover)))
@@ -95,7 +116,11 @@ export function shellRow(p, t, { inset = false } = {}) {
     .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: p.pane }); })
     .child(div().w(8).flex_none())
     .child(pic)
-    .child(div().flex_none().max_w(110).truncate().text_color(t.muted).child(name))
-    .when(Boolean(title), (el) => el.child(div().flex_none().text_color(t.dim).child("·"))
-      .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(title)));
+    // Armed: the row says how to close it, as an agent's does.
+    .when(Boolean(close?.armed), (el) => el.child(div().min_w(0).flex_1().truncate().text_color(t.blocked).child("Click × again to close")))
+    .when(!close?.armed, (el) => el.child(div().flex_none().max_w(110).truncate().text_color(t.muted).child(name))
+      .when(Boolean(title), (row) => row.child(div().flex_none().text_color(t.dim).child("·"))
+        .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(title)))
+      .when(!title, (row) => row.child(div().flex_1())));
+  return withClose(row, `space-shell-close-${p.pane}`, t, close);
 }

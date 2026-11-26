@@ -7,6 +7,11 @@ A herdr-app sidebar where a **project and its space are one thing**. A fork of
   leaves the project there, dimmed, ready to start again.
 - A project with one open space shows that space's agents and plain terminals right
   under it; a click on the project shows its space, the chevron folds it.
+- An **X** (on hover) on an agent's or terminal's row closes it on a second click
+  within 3 seconds (the row then reads "Click × again to close"), so a stray click
+  doesn't end any work.
+- Agents are named by their conversation, as the Agents list names them; the program
+  shows as the icon and in the tooltip.
 - There is no "new space" button: only projects (the folder-plus button adds one).
 - **+** (on hover) starts the default agent: a new tab in the project's open space,
   or a new space named after the project in its folder when none is open.

@@ -121,6 +121,8 @@ export default class Spaces extends View {
 
   checkNew(cx) {
     const now = Date.now();
+    // An X armed and not clicked again: back to normal.
+    if (this.armed && now - this.armed.at >= 3000) { this.armed = null; cx.notify(); }
     const sp = spaces();
     for (const s of sp) if (!this.shown.has(s.id)) this.born[s.id] ??= now;
     const due = this.due(now, sp, panes());
@@ -635,10 +637,27 @@ export default class Spaces extends View {
     // Each agent, then its sub-agents under it: those it started as terminals (hc run),
     // then those it runs inside itself (from its hooks).
     return list.flatMap((a) => [
-      agentRow(a, t, { inset, since: this.changed[a.address]?.at ?? 0, now }),
+      agentRow(a, t, { inset, since: this.changed[a.address]?.at ?? 0, now, close: this.closer(a.pane) }),
       ...joinSubs(tree(this.kids ?? new Map(), a.address), (this.hooked?.get(a.address) ?? []).filter((h) => sameApp(a.app, h.app)))
         .map((s) => subRow(s, t, { inset, listed: this.listed, parent: a, now })),
-    ]).concat(shells.map((p) => shellRow(p, t, { inset })));
+    ]).concat(shells.map((p) => shellRow(p, t, { inset, close: this.closer(p.pane) })));
+  }
+
+  // A row's X: closes the pane and ends its terminal, on a second click within 3
+  // seconds, so a stray click doesn't end any work.
+  closer(pane) {
+    const armed = this.armed?.pane === pane && Date.now() - this.armed.at < 3000;
+    return {
+      shown: this.hoveredRow === pane || armed,
+      armed,
+      hover: (on, cx) => { this.hoveredRow = on ? pane : this.hoveredRow === pane ? null : this.hoveredRow; cx.notify(); },
+      click: (cx) => {
+        if (!armed) { this.armed = { pane, at: Date.now() }; cx.notify(); return; }
+        this.armed = null;
+        run("pane.close", { pane });
+        cx.notify();
+      },
+    };
   }
 
   // Before a space's tile, as on a project's row: a chevron folding its agents (an
