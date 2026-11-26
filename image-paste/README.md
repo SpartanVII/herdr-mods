@@ -25,5 +25,10 @@ herdr-app do mod.open --name image-paste
 
 The listener is a hidden 2x2 px window. If Ctrl+V ever does nothing, run that command again.
 
+The listener is kept per layout: switching layouts closes it, and it only reopens in the layouts
+where it was opened. In a layout without it, Ctrl+V fails with
+`unknown command 'image-paste.paste'`. Run the `mod.open` command above once in each layout you
+use.
+
 Derived from the `paste` crate of
 [jeg-herdr-toolkit](https://github.com/Jorgeescribanogarcia/jeg-herdr-toolkit) (MIT).
