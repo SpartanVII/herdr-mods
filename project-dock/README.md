@@ -1,7 +1,6 @@
 # project-dock
 
-A herdr-app sidebar where a **project and its space are one thing**. A fork of
-[herdr-paddock](https://github.com/choam2426/herdr-paddock) (Apache-2.0, see `NOTICE`).
+A herdr-app sidebar where a **project and its space are one thing**.
 
 - Projects are folders kept in the list. Closing every terminal of a project's space
   leaves the project there, dimmed, ready to start again.
@@ -36,10 +35,8 @@ A herdr-app sidebar where a **project and its space are one thing**. A fork of
 - The installed agents are detected when the sidebar starts and every 5 minutes, and
   kept in shared key `project-dock.known`, so + and ▾ start them at once.
 - Right-click a project: New agent here, Choose agent…, Edit project…, Remove project.
-- Projects already kept by Paddock (`paddock.projects`) are used until this mod saves
+- Projects stored under the older key `paddock.projects` are read until this mod saves
   its own list (`project-dock.projects`).
-
-Paddock's sub-agent hooks are not included; agents still show without them.
 
 ## Install
 
