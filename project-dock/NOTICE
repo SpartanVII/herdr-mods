@@ -9,6 +9,9 @@ under the Apache License, Version 2.0:
   spaces by project, show each space's agents under it, pin spaces, and draw
   every row with one kind of tile. It says so at its top.
 
+dock-menu/main.js is Herdr 0.1.18's shipped `menu` mod, cloned with `mod.clone`,
+with its pane Rename item opening project-dock's rename dialog.
+
 mods/paddock/session.js has the same code as in herdr-session-titles
 (https://github.com/choam2426/herdr-session-titles), by the same author, with its
 header comment adapted. mods/paddock/projects.js, overlay.js, agents.js,

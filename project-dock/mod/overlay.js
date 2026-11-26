@@ -1,6 +1,8 @@
 // The sidebar's own popups, opened as overlays of this mod (props.role):
 //   "project-menu"  a project's right-click menu: New agent here, Choose agent…,
 //                   Edit project…, Remove project
+//   "pane-menu"     an agent's or terminal's right-click menu: Rename…, Close
+//   "rename"        an agent's or terminal's name (empty: the conversation's again)
 //   "agent-menu"    the agents a project can start (its ▾): a click starts one, the
 //                   star makes it the project's default
 //   "edit"          a project's name and folder
@@ -9,7 +11,8 @@
 // Styled like Herdr's menu and prompt.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents } from "herdr";
+import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents } from "herdr";
+import { session } from "./session.js";
 import { projectList, addProject, removeProject, editProject, taken, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
 
 export const STORE = "project-dock.projects";
@@ -67,6 +70,7 @@ export class Overlay {
     this.handle = cx.focus_handle();
     if (p.role === "project-menu") { this.handle.focus(); return; }
     if (p.role === "agent-menu") { this.handle.focus(); this.loadAgents(cx); return; }
+    if (p.role === "pane-menu") { this.handle.focus(); return; }
     const was = p.role === "edit" ? project(p.machine, p.id) : null;
     const field = (value, placeholder) => {
       const input = InputState.new({ value, placeholder });
@@ -75,14 +79,36 @@ export class Overlay {
       input.on("focus", (_e, cx) => { this.focus = input; cx.notify(); });
       return input;
     };
-    this.name = field(was?.name ?? "", "");
-    this.path = field(was?.root ?? "", p.machine ? "~/code/app" : "");
+    if (p.role === "rename") {
+      const { name, placeholder } = paneNames(p.pane);
+      this.name = field(name, placeholder);
+      this.path = null;
+    } else {
+      this.name = field(was?.name ?? "", "");
+      this.path = field(was?.root ?? "", p.machine ? "~/code/app" : "");
+    }
     const first = this.name ?? this.path;
     const value = first.value();
     if (value) first.set_selected_range({ start: 0, end: value.length });
     this.focus = first;
     first.focus();
     cx.timer.after(600, () => first.focus());
+  }
+
+  // An agent's or terminal's menu. Rename opens this mod's own dialog (Herdr's prompt
+  // adds a hint of its own); Close is a deliberate choice, asked no more.
+  paneItems() {
+    const { pane } = props();
+    return [
+      { label: "Rename…", icon: "square-pen", run: () => openRename(pane) },
+      { label: "Close", icon: "x", line: true, run: () => run("pane.close", { pane }) },
+    ];
+  }
+
+  // The items of whichever menu this is.
+  menuItems() {
+    const role = props().role;
+    return role === "agent-menu" ? this.agentItems() : role === "pane-menu" ? this.paneItems() : this.items();
   }
 
   items() {
@@ -136,7 +162,7 @@ export class Overlay {
   }
 
   choose(i) {
-    const it = (props().role === "agent-menu" ? this.agentItems() : this.items())[i];
+    const it = this.menuItems()[i];
     if (!it) return;
     closeOverlay(props().overlay);
     it.run();
@@ -152,6 +178,8 @@ export class Overlay {
 
   submit(cx) {
     const p = props();
+    // pane.rename with "" leaves the pane unnamed: the conversation's name shows again.
+    if (p.role === "rename") { run("pane.rename", { pane: p.pane, name: this.name.value().trim() }); closeOverlay(p.overlay); return; }
     if (this.busy) return;
     const path = this.path.value().trim(), name = this.name?.value().trim() ?? "";
     if (!path) { this.error = "Type the folder's path."; cx.notify(); return; }
@@ -171,7 +199,7 @@ export class Overlay {
 
   menuView(t, p) {
     const agentMenu = p.role === "agent-menu";
-    const list = agentMenu ? this.agentItems() : this.items();
+    const list = this.menuItems();
     if (agentMenu && !this.agents) return v_flex().id("project-menu").track_focus(this.handle).w_full().p(12).bg(t.popover).text_size(12.5).text_color(t.dim).child("Looking for agents…");
     return v_flex().id("project-menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
       .on_key_down((e, cx) => {
@@ -196,9 +224,23 @@ export class Overlay {
             .child(it.star ? "★" : "☆"))))));
   }
 
+  // The rename dialog: one field, no hint (its placeholder is the conversation's name).
+  renameView(t, p, button, field) {
+    return v_flex().id("rename-dialog").track_focus(this.handle)
+      .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
+      .w_full().min_h(0).p(20).gap(16).bg(t.popover).text_color(t.foreground)
+      .child(h_flex().items_center()
+        .child(div().flex_1().text_size(15).font_semibold().child("Rename"))
+        .child(div().text_size(11).text_color(t.dim).child("Esc")))
+      .child(field("Name", this.name, null))
+      .child(h_flex().gap(8).justify_end()
+        .child(button("rn-cancel", "Cancel", false, () => closeOverlay(p.overlay)))
+        .child(button("rn-save", "Save", true, (_e, cx) => this.submit(cx))));
+  }
+
   render() {
     const t = theme(), p = props();
-    if (p.role === "project-menu" || p.role === "agent-menu") return this.menuView(t, p);
+    if (p.role === "project-menu" || p.role === "agent-menu" || p.role === "pane-menu") return this.menuView(t, p);
     const edit = p.role === "edit";
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).flex_none().items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
@@ -212,6 +254,7 @@ export class Overlay {
           .child(Input.new(input).w_full().text_size(13).text_color(t.foreground)))
         .when(Boolean(extra), (el) => el.child(extra)))
       .when(Boolean(hint), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(hint)));
+    if (p.role === "rename") return this.renameView(t, p, button, field);
     const choose = p.machine ? null : button("pd-choose", "Choose…", false, (_e, cx) => this.pick(cx));
     return v_flex().id("project-dialog").track_focus(this.handle)
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(p.overlay); cx.stop_propagation(); } })
@@ -229,6 +272,15 @@ export class Overlay {
 }
 
 const open = (p, how) => openOverlay({ mod: "project-dock", ...how, props: p });
+// A pane's name given with Rename, and what shows without one: its conversation's
+// name (an agent), else its program's.
+export function paneNames(pane) {
+  const p = panes().find((x) => x.pane === pane), a = agents().find((x) => x.pane === pane);
+  return { name: p?.name ?? "", placeholder: (a && session(a)) || p?.program?.name || "Terminal" };
+}
+export const openPaneMenu = (pane) => open({ role: "pane-menu", pane }, { kind: "popup", width: 180, height: 90 });
+// Also opened by dock-menu (the terminal right-click menu's Rename): the same size there.
+export const openRename = (pane) => open({ role: "rename", pane }, { kind: "dialog", width: 400, height: 210 });
 export const openMenu = (machine, id, space = null) => open({ role: "project-menu", machine, id, space }, { kind: "popup", width: 200, height: 150 });
 export const openAgents = (machine, id, space = null) => open({ role: "agent-menu", machine, id, space }, { kind: "popup", width: 260, height: 340 });
 export const openEdit = (machine, id) => open({ role: "edit", machine, id }, { kind: "dialog", width: 460, height: 300 });

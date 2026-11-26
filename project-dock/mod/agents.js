@@ -5,6 +5,7 @@
 import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { run } from "herdr";
+import { openPaneMenu } from "./overlay.js";
 import { session } from "./session.js";
 import { duration, kidStatus } from "./agents-data.js";
 export { duration, kidStatus, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents-data.js";
@@ -52,7 +53,8 @@ export function agentRow(a, t, { inset = false, since = 0, now = Date.now(), clo
   const pic = icon(a.program, 13, t.muted);
   // Named by its conversation (as the Agents list does), else by its program; the
   // program shows as its icon and in the tooltip.
-  const text = s || name;
+  // A name given with Rename (pane.rename) wins over the conversation's.
+  const text = a.pane_name || s || name;
   const row = h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .tooltip(s ? `${name} · ${s}` : name)
@@ -60,6 +62,7 @@ export function agentRow(a, t, { inset = false, since = 0, now = Date.now(), clo
     .when(!a.focused, (el) => el.hover((st) => st.bg(t.hover)))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(a.pane); })
     .child(light(a.status, t))
     .when(Boolean(pic), (el) => el.child(pic))
     // Armed: the row says how to close it, in place of its name.
@@ -114,6 +117,7 @@ export function shellRow(p, t, { inset = false, close = null } = {}) {
     .when(!p.focused, (el) => el.hover((st) => st.bg(t.hover)))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: p.pane }); })
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(p.pane); })
     .child(div().w(8).flex_none())
     .child(pic)
     // Armed: the row says how to close it, as an agent's does.

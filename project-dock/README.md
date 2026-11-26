@@ -12,6 +12,11 @@ A herdr-app sidebar where a **project and its space are one thing**. A fork of
   doesn't end any work.
 - Agents are named by their conversation, as the Agents list names them; the program
   shows as the icon and in the tooltip.
+- Right-click an agent or terminal: **Rename…** (its own dialog; sets Herdr's pane name,
+  shown here in place of the conversation's; empty goes back to it) and **Close**.
+- `dock-menu/` is Herdr's terminal right-click menu (the shipped `menu` mod, cloned)
+  with its **Rename** opening the same dialog, so renaming from a pane shows the
+  current name too.
 - There is no "new space" button: only projects (the folder-plus button adds one).
 - **+** (on hover) starts the default agent: a new tab in the project's open space,
   or a new space named after the project in its folder when none is open.
@@ -36,7 +41,16 @@ herdr-app do layout.clone '{"name":"main","as":"main-dock"}'
 ```
 
 In `~/.config/herdr-app/layouts/main-dock.json`, set the block whose `content.mod` is
-`spaces` to `project-dock`. To go back: `herdr-app do layout.switch '{"name":"main"}'`.
+`spaces` to `project-dock`.
+
+For the terminal right-click menu's Rename, also install `dock-menu` and add
+`"terminal_menu": "dock-menu"` at the root of that layout:
+
+```bash
+M=~/.config/herdr-app/mods/dock-menu
+mkdir -p $M && cp dock-menu/main.js dock-menu/mod.json $M/
+herdr-app check $M
+``` To go back: `herdr-app do layout.switch '{"name":"main"}'`.
 
 ## Tests
 
