@@ -218,6 +218,18 @@ export function plainTerminals(ps, tabs) {
   return ps.filter((p) => p.terminal && mine.has(p.tab) && !p.status && !p.program?.agent);
 }
 
+// The command that closes a pane: [name, args]. The last pane of its space closes
+// the space, confirmed (Herdr would ask, but the project stays in the list, so
+// nothing is lost); any other closes only the pane. `ps`: panes(); `sps`: spaces().
+export function closeCommand(pane, ps, sps) {
+  const tab = ps.find((p) => p.pane === pane)?.tab;
+  const space = tab && sps.find((s) => (s.tabs ?? []).some((c) => c.id === tab));
+  if (!space) return ["pane.close", { pane }];
+  const tabs = new Set(space.tabs.map((c) => c.id));
+  const last = ps.filter((p) => tabs.has(p.tab)).length === 1;
+  return last ? ["space.close", { id: space.id, confirmed: true }] : ["pane.close", { pane }];
+}
+
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // The most urgent status among a project's spaces, as Herdr ranks them.
 export function urgent(statuses) {

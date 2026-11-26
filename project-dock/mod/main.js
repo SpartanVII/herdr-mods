@@ -18,7 +18,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props, home, readTextFile } from "herdr";
 import { agentRow, subRow, shellRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
 import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced, agentFor, liveSpace, plainTerminals } from "./projects.js";
-import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown } from "./overlay.js";
+import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown, closePane } from "./overlay.js";
 
 // A short stable id for an element from any string (a project's key).
 const hash = (s) => [...String(s)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261).toString(36);
@@ -654,7 +654,7 @@ export default class Spaces extends View {
       click: (cx) => {
         if (!armed) { this.armed = { pane, at: Date.now() }; cx.notify(); return; }
         this.armed = null;
-        run("pane.close", { pane });
+        closePane(pane);
         cx.notify();
       },
     };

@@ -1,5 +1,5 @@
 // node tests/launch.test.mjs: which agent a project's + starts, and where.
-import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals } from "../mod/projects.js";
+import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals, closeCommand } from "../mod/projects.js";
 
 let bad = 0, count = 0;
 const check = (what, got, want) => {
@@ -58,6 +58,15 @@ const pane = (pane, tab, { terminal = "t" + pane, agent = false, status = null }
 const ps = [pane("1", "A"), pane("2", "A", { agent: true, status: "idle" }), pane("3", "B"), pane("4", "Z"), pane("5", "A", { terminal: null })];
 check("shells of the space's tabs", plainTerminals(ps, ["A", "B"]).map((p) => p.pane), ["1", "3"]);
 check("no tabs", plainTerminals(ps, []), []);
+
+// Closing a pane: the last one of its space closes the space, asked no more (the
+// project stays in the list, so nothing is lost); any other closes only the pane.
+const sp = [{ id: "S1", tabs: [{ id: "A" }, { id: "B" }] }, { id: "S2", tabs: [{ id: "C" }] }];
+const pp = [{ pane: "1", tab: "A" }, { pane: "2", tab: "B" }, { pane: "3", tab: "C" }];
+check("one of several", closeCommand("1", pp, sp), ["pane.close", { pane: "1" }]);
+check("last of its space", closeCommand("3", pp, sp), ["space.close", { id: "S2", confirmed: true }]);
+check("a mod pane keeps it open", closeCommand("3", [...pp, { pane: "4", tab: "C" }], sp), ["pane.close", { pane: "3" }]);
+check("unknown pane", closeCommand("9", pp, sp), ["pane.close", { pane: "9" }]);
 
 console.log(bad ? `${bad} of ${count} failed` : `all ${count} passed`);
 process.exit(bad ? 1 : 0);

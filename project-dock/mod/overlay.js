@@ -11,9 +11,9 @@
 // Styled like Herdr's menu and prompt.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents } from "herdr";
+import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces } from "herdr";
 import { session } from "./session.js";
-import { projectList, addProject, removeProject, editProject, taken, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
+import { projectList, addProject, removeProject, editProject, taken, closeCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
 
 export const STORE = "project-dock.projects";
 // Projects kept by Paddock, read until this mod writes its own list.
@@ -101,7 +101,7 @@ export class Overlay {
     const { pane } = props();
     return [
       { label: "Rename…", icon: "square-pen", run: () => openRename(pane) },
-      { label: "Close", icon: "x", line: true, run: () => run("pane.close", { pane }) },
+      { label: "Close", icon: "x", line: true, run: () => closePane(pane) },
     ];
   }
 
@@ -274,6 +274,12 @@ export class Overlay {
 const open = (p, how) => openOverlay({ mod: "project-dock", ...how, props: p });
 // A pane's name given with Rename, and what shows without one: its conversation's
 // name (an agent), else its program's.
+// Closes a pane, or its space when it's the last one there (see closeCommand).
+export function closePane(pane) {
+  const [name, args] = closeCommand(pane, panes(), spaces());
+  run(name, args);
+}
+
 export function paneNames(pane) {
   const p = panes().find((x) => x.pane === pane), a = agents().find((x) => x.pane === pane);
   return { name: p?.name ?? "", placeholder: (a && session(a)) || p?.program?.name || "Terminal" };

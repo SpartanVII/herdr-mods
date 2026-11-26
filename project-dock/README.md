@@ -10,13 +10,16 @@ A herdr-app sidebar where a **project and its space are one thing**. A fork of
 - An **X** (on hover) on an agent's or terminal's row closes it on a second click
   within 3 seconds (the row then reads "Click × again to close"), so a stray click
   doesn't end any work.
+- Closing the last agent or terminal of a project closes its space without Herdr's
+  confirmation: the project stays in the list, so nothing is lost.
 - Agents are named by their conversation, as the Agents list names them; the program
   shows as the icon and in the tooltip.
 - Right-click an agent or terminal: **Rename…** (its own dialog; sets Herdr's pane name,
   shown here in place of the conversation's; empty goes back to it) and **Close**.
 - `dock-menu/` is Herdr's terminal right-click menu (the shipped `menu` mod, cloned)
   with its **Rename** opening the same dialog, so renaming from a pane shows the
-  current name too.
+  current name too, and its **Close pane** closing the space unasked when it's the last
+  pane, as the sidebar's X does.
 - There is no "new space" button: only projects (the folder-plus button adds one).
 - **+** (on hover) starts the default agent: a new tab in the project's open space,
   or a new space named after the project in its folder when none is open.
