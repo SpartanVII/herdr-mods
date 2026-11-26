@@ -47,47 +47,78 @@ const withClose = (el, id, t, close) => (close
   ? el.on_hover((on, cx) => close.hover(on, cx)).when(close.shown, (row) => row.child(closeButton(id, t, close)))
   : el);
 
+// How far a row starts: under a project (`inset`), and one step more inside a
+// split tab's group (`nested`).
+const left = (inset, nested) => (inset ? 51 : 33) + (nested ? 16 : 0);
+
+// A row that can be dragged to reorder its tab: `drag` { down(), decorate(el) } from
+// the sidebar. down() runs on the row's own mouse-down, before it stops there.
+const press = (drag) => (_e, cx) => { drag?.down(); cx.stop_propagation(); };
+// A click is a press that went nowhere: no drag left behind (the click stops the
+// mouse-up that would end it).
+const tap = (drag, action) => (_e, cx) => { cx.stop_propagation(); drag?.cancel(cx); action(); };
+const dragged = (el, drag) => (drag ? drag.decorate(el) : el);
+
+// A split tab's row, over its panes: its name when it has one, else "Split", and how
+// many panes. A click shows the tab.
+export function tabRow(tab, count, t, { inset = false, drag = null } = {}) {
+  const row = h_flex().id(`space-tab-${tab.id}`).h(24).flex_none().pl(left(inset, false)).pr(8).gap(7).items_center().rounded(6)
+    .text_size(12).cursor_pointer()
+    .when(tab.active, (el) => el.bg(t.selected))
+    .when(!tab.active, (el) => el.hover((st) => st.bg(t.hover)))
+    .on_mouse_down("left", press(drag))
+    .on_click(tap(drag, () => run("tab.select", { id: tab.id })))
+    .child(tab.status ? light(tab.status, t) : div().w(8).flex_none())
+    .child(svg("mods/project-dock/icons/panels-top-left.svg").size(13).flex_none().text_color(t.muted))
+    .child(div().min_w(0).flex_1().truncate().text_color(tab.active ? t.foreground : t.muted).when(tab.active, (el) => el.font_medium())
+      .child(tab.named ? tab.name : "Split"))
+    .child(div().flex_none().text_size(11).text_color(t.dim).child(`${count} panes`));
+  return dragged(row, drag);
+}
+
 // One agent's row; `inset` matches its space's row inside a project.
-export function agentRow(a, t, { inset = false, since = 0, now = Date.now(), close = null } = {}) {
+export function agentRow(a, t, { inset = false, nested = false, since = 0, now = Date.now(), close = null, drag = null } = {}) {
   const { name, session: s } = label(a);
   const pic = icon(a.program, 13, t.muted);
   // Named by its conversation (as the Agents list does), else by its program; the
   // program shows as its icon and in the tooltip.
   // A name given with Rename (pane.rename) wins over the conversation's.
   const text = a.pane_name || s || name;
-  const row = h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
+  const row = h_flex().id(`space-agent-${a.address}`).h(24).flex_none().pl(left(inset, nested)).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .tooltip(s ? `${name} · ${s}` : name)
     .when(a.focused, (el) => el.bg(t.selected))
     .when(!a.focused, (el) => el.hover((st) => st.bg(t.hover)))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: a.pane }); })
+    .on_mouse_down("left", press(drag))
+    .on_click(tap(drag, () => run("pane.focus", { pane: a.pane })))
     .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(a.pane); })
     .child(light(a.status, t))
     .when(Boolean(pic), (el) => el.child(pic))
     // Armed: the row says how to close it, in place of its name.
     .when(Boolean(close?.armed), (el) => el.child(div().min_w(0).flex_1().truncate().text_color(t.blocked).child("Click × again to close")))
-    .when(!close?.armed, (el) => el.child(div().min_w(0).flex_1().truncate().text_color(a.status === "idle" ? t.muted : t.foreground).child(text)))
+    // The focused one stands out: white and medium; the rest muted.
+    .when(!close?.armed, (el) => el.child(div().min_w(0).flex_1().truncate().text_color(a.focused ? t.foreground : t.muted)
+      .when(a.focused, (name) => name.font_medium()).child(text)))
     .when(since > 0 && !close?.armed, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - since))));
-  return withClose(row, `space-agent-close-${a.address}`, t, close);
+  return dragged(withClose(row, `space-agent-close-${a.address}`, t, close), drag);
 }
 
 const treeLines = (lines, t) => lines.map((l) => div().self_start().mt(-4).w(9).h(15).mr(3).flex_none()
   .when(Boolean(l), (el) => el.border_l(1.5).border_color(t.input))
   .when(l === "└" || l === "├", (el) => el.border_b(1.5).rounded_bl(5)));
 
-const subBox = (id, t, inset) => h_flex().id(id).h(22).flex_none().pl(inset ? 51 : 33).pr(8).items_center().rounded(6)
+const subBox = (id, t, inset, nested) => h_flex().id(id).h(22).flex_none().pl(left(inset, nested)).pr(8).items_center().rounded(6)
   .text_size(11.5).cursor_pointer().hover((st) => st.bg(t.hover))
   .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
 
 // A sub-agent's row under its parent's: tree lines, its light, what it runs.
 // A terminal sub-agent (hc run) peeks open on a click; one an agent runs inside itself
 // (from its hooks) has no terminal, so a click goes to its parent.
-export function subRow(item, t, { inset = false, listed, parent, now = Date.now() }) {
+export function subRow(item, t, { inset = false, nested = false, listed, parent, now = Date.now() }) {
   const { lines } = item;
   if (item.hook) {
     const h = item.hook, pic = icon(parent?.program, 12, t.muted);
-    return subBox(`space-hook-${parent?.address}-${h.app}-${h.id}`, t, inset)
+    return subBox(`space-hook-${parent?.address}-${h.app}-${h.id}`, t, inset, nested)
       .tooltip(`${parent?.program?.name || h.app} subagent${h.type ? `: ${h.type}` : ""}`)
       .on_click((_e, cx) => { cx.stop_propagation(); if (parent?.pane) run("pane.focus", { pane: parent.pane }); })
       .children(treeLines(lines, t))
@@ -97,7 +128,7 @@ export function subRow(item, t, { inset = false, listed, parent, now = Date.now(
       .when(h.at > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(duration(now - h.at))));
   }
   const { k } = item, pic = icon(k.program, 12, t.muted);
-  return subBox(`space-sub-${k.address}`, t, inset)
+  return subBox(`space-sub-${k.address}`, t, inset, nested)
     .on_click((_e, cx) => { cx.stop_propagation(); run("terminal.peek", { terminal: k.address }); })
     .children(treeLines(lines, t))
     .child(div().mr(6).child(light(kidStatus(k, listed), t, 7)))
@@ -107,24 +138,25 @@ export function subRow(item, t, { inset = false, listed, parent, now = Date.now(
 
 // A plain terminal's row (a shell, an editor: no agent in it), as an agent's without
 // its light: what it runs and its title. A click goes to it.
-export function shellRow(p, t, { inset = false, close = null } = {}) {
+export function shellRow(p, t, { inset = false, nested = false, close = null, drag = null } = {}) {
   const pic = icon(p.program, 13, t.muted) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted);
   const name = p.name || p.program?.name || "Terminal";
   const title = p.title && p.title !== name ? p.title : "";
-  const row = h_flex().id(`space-shell-${p.pane}`).h(24).flex_none().pl(inset ? 51 : 33).pr(8).gap(7).items_center().rounded(6)
+  const row = h_flex().id(`space-shell-${p.pane}`).h(24).flex_none().pl(left(inset, nested)).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .when(p.focused, (el) => el.bg(t.selected))
     .when(!p.focused, (el) => el.hover((st) => st.bg(t.hover)))
-    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-    .on_click((_e, cx) => { cx.stop_propagation(); run("pane.focus", { pane: p.pane }); })
+    .on_mouse_down("left", press(drag))
+    .on_click(tap(drag, () => run("pane.focus", { pane: p.pane })))
     .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openPaneMenu(p.pane); })
     .child(div().w(8).flex_none())
     .child(pic)
     // Armed: the row says how to close it, as an agent's does.
     .when(Boolean(close?.armed), (el) => el.child(div().min_w(0).flex_1().truncate().text_color(t.blocked).child("Click × again to close")))
-    .when(!close?.armed, (el) => el.child(div().flex_none().max_w(110).truncate().text_color(t.muted).child(name))
+    .when(!close?.armed, (el) => el.child(div().flex_none().max_w(110).truncate().text_color(p.focused ? t.foreground : t.muted)
+      .when(p.focused, (n) => n.font_medium()).child(name))
       .when(Boolean(title), (row) => row.child(div().flex_none().text_color(t.dim).child("·"))
         .child(div().min_w(0).flex_1().truncate().text_color(t.dim).child(title)))
       .when(!title, (row) => row.child(div().flex_1())));
-  return withClose(row, `space-shell-close-${p.pane}`, t, close);
+  return dragged(withClose(row, `space-shell-close-${p.pane}`, t, close), drag);
 }

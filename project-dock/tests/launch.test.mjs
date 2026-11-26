@@ -1,5 +1,5 @@
 // node tests/launch.test.mjs: which agent a project's + starts, and where.
-import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals, closeCommand } from "../mod/projects.js";
+import { addProject, projectList, setProjectAgent, agentFor, liveSpace, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, plainTerminals, closeCommand, tabEntries, moveTarget } from "../mod/projects.js";
 
 let bad = 0, count = 0;
 const check = (what, got, want) => {
@@ -67,6 +67,22 @@ check("one of several", closeCommand("1", pp, sp), ["pane.close", { pane: "1" }]
 check("last of its space", closeCommand("3", pp, sp), ["space.close", { id: "S2", confirmed: true }]);
 check("a mod pane keeps it open", closeCommand("3", [...pp, { pane: "4", tab: "C" }], sp), ["pane.close", { pane: "3" }]);
 check("unknown pane", closeCommand("9", pp, sp), ["pane.close", { pane: "9" }]);
+
+// A space's list goes by tab, in the space's order: each tab's terminal panes
+// (agents and shells alike) in pane order; mod panes and empty tabs left out.
+const space = { tabs: [{ id: "T2", index: 1 }, { id: "T1", index: 2 }, { id: "T3", index: 3 }] };
+const tp = [
+  { pane: "a", tab: "T1", terminal: "t1" }, { pane: "b", tab: "T2", terminal: "t2" },
+  { pane: "c", tab: "T1", terminal: "t3" }, { pane: "m", tab: "T3", terminal: null }, { pane: "z", tab: "X", terminal: "t9" },
+];
+check("by tab, in tab order", tabEntries(space, tp).map((e) => [e.tab.id, e.panes.map((p) => p.pane)]), [["T2", ["b"]], ["T1", ["a", "c"]]]);
+check("no tabs", tabEntries({ tabs: [] }, tp), []);
+
+// Where a dragged tab goes when dropped on another (tab.move's index, from 1).
+check("down onto the last", moveTarget(space, "T2", "T3"), { id: "T2", index: 3 });
+check("up onto the first", moveTarget(space, "T3", "T2"), { id: "T3", index: 1 });
+check("onto itself: nothing", moveTarget(space, "T1", "T1"), null);
+check("unknown tab: nothing", moveTarget(space, "T1", "Q"), null);
 
 console.log(bad ? `${bad} of ${count} failed` : `all ${count} passed`);
 process.exit(bad ? 1 : 0);

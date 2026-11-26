@@ -16,8 +16,8 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props, home, readTextFile } from "herdr";
-import { agentRow, subRow, shellRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
-import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced, agentFor, liveSpace, plainTerminals } from "./projects.js";
+import { agentRow, subRow, shellRow, tabRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
+import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced, agentFor, liveSpace, plainTerminals, tabEntries, moveTarget } from "./projects.js";
 import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown, closePane } from "./overlay.js";
 
 // A short stable id for an element from any string (a project's key).
@@ -471,6 +471,7 @@ export default class Spaces extends View {
   }
 
   endDrag() {
+    this.dragTab = null; this.overTab = null;
     this.pressed = null; this.over = null; this.overProject = null; this.moving = null; this.overMove = null;
   }
 
@@ -630,17 +631,54 @@ export default class Spaces extends View {
     return plainTerminals(this.ps ?? [], (w.tabs ?? []).map((c) => c.id));
   }
 
+  // A space's agents and terminals by tab, in its tab order (as the tab bar shows
+  // them): a tab of one pane is that pane's row; a split tab is a group row with its
+  // panes under it. Dragging a tab's first row moves the whole tab (tab.move).
   agentRows({ w, inset }, t) {
-    const list = this.byspace[w.id] ?? [], shells = this.shells(w);
-    if ((!list.length && !shells.length) || this.shut.has(w.id)) return [];
-    const now = Date.now();
-    // Each agent, then its sub-agents under it: those it started as terminals (hc run),
-    // then those it runs inside itself (from its hooks).
-    return list.flatMap((a) => [
-      agentRow(a, t, { inset, since: this.changed[a.address]?.at ?? 0, now, close: this.closer(a.pane) }),
-      ...joinSubs(tree(this.kids ?? new Map(), a.address), (this.hooked?.get(a.address) ?? []).filter((h) => sameApp(a.app, h.app)))
-        .map((s) => subRow(s, t, { inset, listed: this.listed, parent: a, now })),
-    ]).concat(shells.map((p) => shellRow(p, t, { inset, close: this.closer(p.pane) })));
+    const entries = tabEntries(w, this.ps ?? []);
+    if (!entries.length || this.shut.has(w.id)) return [];
+    const now = Date.now(), byPane = new Map((this.byspace[w.id] ?? []).map((a) => [a.pane, a]));
+    // One pane's rows: an agent's, then its sub-agents (those it started as terminals,
+    // then those it runs inside itself, from its hooks); or a plain terminal's.
+    const paneRows = (p, nested, drag) => {
+      const a = byPane.get(p.pane);
+      if (!a) return [shellRow(p, t, { inset, nested, drag, close: this.closer(p.pane) })];
+      return [
+        agentRow(a, t, { inset, nested, drag, since: this.changed[a.address]?.at ?? 0, now, close: this.closer(a.pane) }),
+        ...joinSubs(tree(this.kids ?? new Map(), a.address), (this.hooked?.get(a.address) ?? []).filter((h) => sameApp(a.app, h.app)))
+          .map((s) => subRow(s, t, { inset, nested, listed: this.listed, parent: a, now })),
+      ];
+    };
+    return entries.flatMap(({ tab, panes: ps }) => {
+      const drag = this.tabDrag(w, tab, t);
+      if (ps.length === 1) return paneRows(ps[0], false, drag);
+      return [tabRow(tab, ps.length, t, { inset, drag }), ...ps.flatMap((p) => paneRows(p, true, null))];
+    });
+  }
+
+  // Dragging a tab's row onto another tab's in the same space: a line shows where it
+  // goes, and letting go there moves it (tab.move). The list's own mouse-up ends it.
+  tabDrag(w, tab, t) {
+    const tabs = w.tabs ?? [], from = this.dragTab?.space === w.id ? this.dragTab.tab : null;
+    const i = tabs.findIndex((c) => c.id === from), j = tabs.findIndex((c) => c.id === tab.id);
+    const aimed = from && from !== tab.id && this.overTab === tab.id;
+    return {
+      down: () => { this.dragTab = { space: w.id, tab: tab.id }; this.overTab = tab.id; },
+      cancel: (cx) => { if (this.dragTab) { this.dragTab = null; this.overTab = null; cx.notify(); } },
+      decorate: (el) => el.relative()
+        .when(from === tab.id && this.overTab !== tab.id, (e) => e.opacity(0.5))
+        .when(Boolean(aimed), (e) => e.child(div().absolute().left(0).right(0).h(2).bg(t.accent)
+          .when(i < j, (line) => line.bottom(0)).when(i > j, (line) => line.top(0))))
+        .on_mouse_move((_e, cx) => {
+          if (this.dragTab?.space === w.id && this.overTab !== tab.id) { this.overTab = tab.id; cx.notify(); }
+        })
+        .on_mouse_up("left", (_e, cx) => {
+          const move = this.dragTab?.space === w.id ? moveTarget(w, this.dragTab.tab, tab.id) : null;
+          this.dragTab = null; this.overTab = null;
+          if (move) run("tab.move", move);
+          cx.notify();
+        }),
+    };
   }
 
   // A row's X: closes the pane and ends its terminal, on a second click within 3

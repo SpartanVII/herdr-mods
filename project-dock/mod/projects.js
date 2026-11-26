@@ -230,6 +230,23 @@ export function closeCommand(pane, ps, sps) {
   return last ? ["space.close", { id: space.id, confirmed: true }] : ["pane.close", { pane }];
 }
 
+// A space's list, by tab in the space's order: [{ tab, panes }], each tab's terminal
+// panes (agents and shells alike) in pane order. Mod panes and tabs without a
+// terminal are left out. `ps`: panes().
+export function tabEntries(space, ps) {
+  return (space.tabs ?? [])
+    .map((tab) => ({ tab, panes: ps.filter((p) => p.tab === tab.id && p.terminal) }))
+    .filter((e) => e.panes.length);
+}
+
+// A tab dragged onto another takes its place: tab.move's args ({ id, index from 1 }),
+// or null when it isn't a move.
+export function moveTarget(space, from, to) {
+  const tabs = space.tabs ?? [];
+  const i = tabs.findIndex((c) => c.id === from), j = tabs.findIndex((c) => c.id === to);
+  return i < 0 || j < 0 || i === j ? null : { id: from, index: j + 1 };
+}
+
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // The most urgent status among a project's spaces, as Herdr ranks them.
 export function urgent(statuses) {
