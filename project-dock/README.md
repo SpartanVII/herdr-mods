@@ -58,7 +58,9 @@ right-click menu's Rename, add
 M=~/.config/herdr-app/mods/dock-menu
 mkdir -p $M && cp dock-menu/main.js dock-menu/mod.json $M/
 herdr-app check $M
-``` To go back: `herdr-app do layout.switch '{"name":"main"}'`.
+```
+
+To go back: `herdr-app do layout.switch '{"name":"main"}'`.
 
 ## Tests
 
