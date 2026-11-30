@@ -13,8 +13,6 @@ stages everything first. Installing doesn't swap them by itself: each layout
 picks its own Changes panel, so you point your layouts at this one
 ([how](#use-it-as-your-changes-panel)).
 
-![Git Changes: a commit picked in History shown in two columns in the main area; beside it the Changes panel as a folder tree, and the History tab with its commit graph](preview.png)
-
 ## What it does
 
 ### Changes tab
@@ -124,18 +122,10 @@ and writes nothing outside the repository and Herdr's own state.
 
 ## Install
 
-Ask your Herdr agent:
-
-> add the mod at github.com/aBER0724/herdr-git-changes
-
-It reads [RECIPE.md](RECIPE.md), copies `mods/git-changes/` into
-`~/.config/herdr-app/mods/`, and runs `herdr-app check` on it.
-
-By hand:
+From this folder (`vcs-panel/`):
 
 ```sh
-git clone https://github.com/aBER0724/herdr-git-changes
-cp -R herdr-git-changes/mods/git-changes ~/.config/herdr-app/mods/
+cp -R mods/git-changes ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/git-changes
 ```
 
