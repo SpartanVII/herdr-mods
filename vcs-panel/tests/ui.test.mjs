@@ -384,6 +384,24 @@ await test("a running commit keeps its target but cannot clear a later context's
   } finally { H.exec = realExec; }
 });
 
+// The welcome can leave Changes out of the tab bar ("workspace.panels"); opening the panel once puts its button back.
+const openPanel = async (panels) => {
+  const saved = H.shared["workspace.panels"];
+  if (panels === undefined) delete H.shared["workspace.panels"]; else H.shared["workspace.panels"] = panels;
+  try { new Panel().init(cx); await settle(); return H.shared["workspace.panels"]; }
+  finally { H.shared["workspace.panels"] = saved; }
+};
+
+await test("opening the panel adds Changes to the tab bar's panels when the welcome left it out", async () => {
+  assert.deepEqual(await openPanel(["files"]), ["files", "changes"]);
+  assert.deepEqual(await openPanel([]), ["changes"]);
+});
+
+await test("opening the panel keeps the tab bar's panels when Changes is already there or nothing was chosen", async () => {
+  assert.deepEqual(await openPanel(["changes", "files"]), ["changes", "files"]);
+  assert.equal(await openPanel(undefined), undefined, "unset means Herdr's default, which already shows Changes");
+});
+
 rmSync(base, { recursive: true, force: true });
 console.log(`\n${passed} passed${process.exitCode ? ", some failed" : ""}`);
 clearInterval(keepAlive);

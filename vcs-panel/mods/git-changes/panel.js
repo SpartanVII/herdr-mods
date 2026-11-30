@@ -56,6 +56,9 @@ export class Panel {
     this.signoff = localStorage.getItem("signoff") === "1";
     this.message = ""; this.menuActions = {}; this.menuSerial = 0;
     this.pickSeen = shared("git-changes.pick")?.at; this.seenChange = shared("git-graph.changed");
+    // The welcome can leave Changes out of the tab bar; once this panel has been opened, its button stays.
+    const panels = shared("workspace.panels");
+    if (Array.isArray(panels) && !panels.includes("changes")) setShared("workspace.panels", [...panels, "changes"]);
     this.handle = cx.focus_handle();
     this.editor = TextareaState.new({ placeholder: "" });
     this.editor.set_auto_grow(3, 10);

@@ -155,6 +155,15 @@ at this mod:
 
 Herdr reloads the layout within a second; there's no need to restart it.
 
+**No Changes button in the tab bar?** The welcome may have left it out (shared
+`"workspace.panels"`). Open the panel once and it adds itself back, so its
+button stays from then on:
+
+```sh
+herdr-app do layout.select --stack panel-body --child changes
+herdr-app do layout.show --id panel
+```
+
 **Herdr's own `main` layout** is read-only: Herdr restores it on every start,
 and an edit gets moved aside as `main-edited`. Clone it first, then edit the
 clone as above. `layout.clone` switches the window to the clone.
