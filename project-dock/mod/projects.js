@@ -200,13 +200,14 @@ export function launchPlan(project, machine, rows, known, choice) {
 }
 
 // Agents found on each machine (knownAgents() asks a shell, too slow for a click):
-// { [machineKey]: [{ key, name, run }] }, installed ones only.
+// { [machineKey]: [{ key, name, run, icon?, tint? }] }, installed ones only.
 export const knownFor = (cache, machine) => cache?.[machineKey(machine)] ?? [];
 
 // The cache with a machine's agents; the same object when nothing changed, so it
 // is written only on a change.
 export function rememberKnown(cache, machine, found) {
-  const list = found.filter((a) => a.installed).map(({ key, name, run }) => ({ key, name, run }));
+  const list = found.filter((a) => a.installed)
+    .map(({ key, name, run, icon, tint }) => ({ key, name, run, ...(icon && { icon }), ...(tint && { tint }) }));
   if (JSON.stringify(list) === JSON.stringify(knownFor(cache, machine))) return cache;
   return { ...cache, [machineKey(machine)]: list };
 }

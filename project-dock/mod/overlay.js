@@ -15,6 +15,7 @@ import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces, terminals } from "herdr";
 import { session } from "./session.js";
+import { icon } from "./agents.js";
 import { projectList, addProject, removeProject, editProject, taken, closeCommand, closeTabCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
 
 export const STORE = "project-dock.projects";
@@ -143,7 +144,7 @@ export class Overlay {
     if (!p || !this.agents) return [];
     const global = globalAgent(), mine = agentFor(p, global);
     const items = this.agents.map((a) => ({
-      label: a.name, icon: a.key === TERMINAL ? "terminal" : "plus", key: a.key, star: a.key === mine,
+      label: a.name, icon: a.key === TERMINAL ? "terminal" : "plus", program: a.icon ? a : null, key: a.key, star: a.key === mine,
       run: () => launch(p, machine, rowsOf(space), a.key),
     }));
     // The project's own choice can become every project's.
@@ -224,7 +225,7 @@ export class Overlay {
         .child(h_flex().id(`pm-${i}`).h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground)
           .when(i === this.at, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
           .on_click(() => this.choose(i))
-          .child(svg(`mods/workspace-chrome/${it.icon}.svg`).size(14).flex_none().text_color(t.muted))
+          .child(icon(it.program, 14, t.muted) ?? svg(`mods/workspace-chrome/${it.icon}.svg`).size(14).flex_none().text_color(t.muted))
           .child(div().flex_1().truncate().child(it.label))
           .when(Boolean(it.key), (el) => el.child(div().id(`pm-star-${i}`).flex_none().px(4).rounded(4)
             .text_color(it.star ? t.accent : t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))

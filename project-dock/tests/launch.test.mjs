@@ -45,7 +45,9 @@ check("agent not detected: its key as the program", launchPlan(p, null, [row("a"
 // The agents found on each machine, kept so a + starts at once.
 const found = [{ key: "claude", name: "Claude Code", run: ["claude"], installed: true, icon: "x" }, { key: "aider", name: "Aider", run: ["aider"], installed: false }];
 let cache = rememberKnown({}, null, found);
-check("kept: installed only, key name run", knownFor(cache, null), [{ key: "claude", name: "Claude Code", run: ["claude"] }]);
+check("kept: installed only, key name run icon", knownFor(cache, null), [{ key: "claude", name: "Claude Code", run: ["claude"], icon: "x" }]);
+check("kept: tint when set", knownFor(rememberKnown({}, null, [{ ...found[0], tint: true }]), null)[0].tint, true);
+check("no icon: none kept", knownFor(rememberKnown({}, null, [{ key: "pi", name: "Pi", run: ["pi"], installed: true }]), null), [{ key: "pi", name: "Pi", run: ["pi"] }]);
 check("other machine: nothing yet", knownFor(cache, "vps"), []);
 check("same again: same cache", rememberKnown(cache, null, found), cache);
 cache = rememberKnown(cache, "vps", found.slice(1));

@@ -26,7 +26,8 @@ export function light(status, t, size = 8) {
   return dot.border(1.5).border_color(t.idle ?? t.dim);
 }
 
-function icon(p, size, color) {
+// A program's icon: an svg in the theme's color when tinted, else its own image.
+export function icon(p, size, color) {
   if (!p?.icon) return null;
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
