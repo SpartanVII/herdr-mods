@@ -19,6 +19,10 @@ import { v_flex, h_flex, Scrollbar, v_virtual_list } from "gpui-base";
 import { exec, readTextFile, watchFolder, theme, settings, props, shared, setShared, spaces, panes, run } from "herdr";
 import * as G from "./git.js";
 import { icon } from "./menu.js";
+import { gitBackend } from "./vcs.js";
+
+// Every read of the repository goes through the backend.
+const vcs = gitBackend(exec);
 
 const MAX = 5000;
 const clip = (line) => (line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line);
@@ -37,12 +41,7 @@ async function untrackedLines(root, on, path) {
 // The diff's lines, ready for G.diffRows. `untracked` lists the untracked paths an "all" diff shows too.
 export async function loadDiff(item, { root, on, hasHead, untracked = [] }) {
   if (item.untracked) return untrackedLines(root, on, item.path);
-  let lines = [];
-  for (const args of G.diffArgs(item, hasHead)) {
-    const r = await exec("git", [...G.READ, ...args], { cwd: root, on });
-    if (r.code !== 0) throw new Error(G.gitError(r));
-    lines.push(...r.stdout.replace(/\n$/, "").split("\n").filter((l, i, a) => l || i < a.length - 1));
-  }
+  let lines = await vcs.diffLines(item, root, on, hasHead);
   if (item.area === "all") {
     for (const path of untracked.slice(0, 50)) lines.push(`diff --git a/${path} b/${path}`, ...(await untrackedLines(root, on, path)));
   }
@@ -131,14 +130,8 @@ export class DiffView {
     const item = this.item, root = this.root, on = this.on, seen = this.seen;
     cx.spawn(async (cx) => {
       try {
-        const git = (args) => exec("git", [...G.READ, ...args], { cwd: root, on });
-        const head = await git(["rev-parse", "--verify", "-q", "HEAD"]);
-        let untracked = [];
-        if (item.area === "all") {
-          const r = await git(["ls-files", "--others", "--exclude-standard", "-z"]);
-          untracked = r.code === 0 ? r.stdout.split("\0").filter(Boolean) : [];
-        }
-        const lines = await loadDiff(item, { root, on, hasHead: head.code === 0, untracked });
+        const { hasHead, untracked } = await vcs.diffContext(item, root, on);
+        const lines = await loadDiff(item, { root, on, hasHead, untracked });
         if (seen !== this.seen) return;
         this.rows = G.diffRows(lines, { headers: item.area !== "file" }); this.pairs = null;
         this.width = Math.max(300, ...this.rows.map((r) => r.text.length * 7 + 20)); this.error = null;

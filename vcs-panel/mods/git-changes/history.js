@@ -34,12 +34,13 @@ export class History {
   clear() { this.base = []; this.commits = []; this.rows = []; this.lanes = 1; this.index = new Map(); this.labels = new Map(); this.hasMore = false; this.signature = null; }
 
   // One read of the log; `changes` adds the uncommitted row. Returns false when nothing moved.
-  async read(git, { changes, head, upstream }) {
-    const r = await git(G.historyArgs({ all: this.all, remotes: this.remotes, upstream, limit: this.limit + 1 }));
-    if (r.code !== 0) { if (head) throw new Error(G.gitError(r)); this.clear(); return true; }
-    const signature = `${this.all}\0${this.remotes}\0${upstream}\0${this.limit}\0${changes}\0${r.stdout}`;
+  // `log` is the backend's, bound to the repository: (opts) => { ok, text, commits } or { ok: false, error }.
+  async read(log, { changes, head, upstream }) {
+    const r = await log({ all: this.all, remotes: this.remotes, upstream, limit: this.limit + 1 });
+    if (!r.ok) { if (head) throw new Error(r.error); this.clear(); return true; }
+    const signature = `${this.all}\0${this.remotes}\0${upstream}\0${this.limit}\0${changes}\0${r.text}`;
     if (signature === this.signature) return false;
-    const base = G.parseLog(r.stdout);
+    const base = r.commits;
     this.hasMore = base.length > this.limit;
     this.base = base.slice(0, this.limit).map((c) => ({ ...c, area: "commit" }));
     this.commits = G.withUncommitted(this.base, changes, head);

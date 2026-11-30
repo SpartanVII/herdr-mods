@@ -19,6 +19,10 @@ import * as G from "./git.js";
 import { icon, menuHeight } from "./menu.js";
 import { showInTab, shownIn, shownSource, getLayout, setLayout } from "./diff.js";
 import { History } from "./history.js";
+import { gitBackend } from "./vcs.js";
+
+// Every read and write of the repository goes through the backend.
+const vcs = gitBackend(exec);
 
 // The focused terminal's folder, or `props.folder` when opened as a pane on one repository.
 function location() {
@@ -100,28 +104,20 @@ export class Panel {
     this.loading = true; this.again = false;
     cx.spawn(async (cx) => {
       try {
-        const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
+        const root = await vcs.root(cwd, on);
         if (key() !== context) return;
-        if (top.code !== 0) { this.reset(); this.error = "Not a git repository"; return; }
-        const root = top.stdout.trim(), git = (args) => exec("git", [...G.READ, ...args], { cwd: root, on });
-        const status = await git(G.STATUS);
-        if (status.code !== 0) throw new Error(G.gitError(status));
-        const s = G.parseStatus(status.stdout), hasHead = Boolean(s.branch.oid);
-        const [stats, stash, remote, last] = await Promise.all([
-          hasHead ? git(["diff", "HEAD", ...G.NUMSTAT]).then((r) => [r]) : Promise.all([git(["diff", "--cached", ...G.NUMSTAT]), git(["diff", ...G.NUMSTAT])]),
-          git(G.STASHES), git(["remote"]),
-          hasHead ? git(G.historyArgs({ all: false, limit: 1 })) : null]);
+        if (root === null) { this.reset(); this.error = "Not a git repository"; return; }
+        const { status: s, hasHead, numstat, stashes, remotes, last } = await vcs.read(root, on);
         if (key() !== context) return;
         // The graph is read only while it shows; switching to it reads it.
-        if (this.tab === "history") await this.history.read(git, { changes: s.entries.length, head: s.branch.oid, upstream: s.branch.upstream });
+        if (this.tab === "history") await this.history.read((opts) => vcs.log(root, on, opts), { changes: s.entries.length, head: s.branch.oid, upstream: s.branch.upstream });
         if (key() !== context) return;
-        const numstat = G.parseNumstat(...stats.filter((r) => r.code === 0).map((r) => r.stdout));
         this.entries = s.entries.slice(0, G.LIMIT).map((e) => ({ ...e, area: "file", add: 0, del: 0, ...(numstat[e.path] ?? {}) }));
         this.limited = s.entries.length > G.LIMIT;
         this.root = root; this.on = on; this.branch = s.branch; this.hasHead = hasHead;
-        this.stashes = stash.code === 0 ? G.parseStashes(stash.stdout).map((x) => ({ ...x, area: "stash" })) : [];
-        this.remotes = remote.code === 0 ? remote.stdout.split("\n").filter(Boolean) : [];
-        this.last = last?.code === 0 ? G.parseLog(last.stdout).map((c) => ({ ...c, area: "commit" }))[0] ?? null : null;
+        this.stashes = stashes.map((x) => ({ ...x, area: "stash" }));
+        this.remotes = remotes;
+        this.last = last ? { ...last, area: "commit" } : null;
         this.error = null;
         this.watch(root, cx);
       } catch (e) { if (key() === context) this.error = String(e?.message ?? e); }
@@ -161,10 +157,7 @@ export class Panel {
     this.busy = what; this.note = null; this.armed = null;
     cx.spawn(async (cx) => {
       try {
-        for (const args of cmds) {
-          const r = await exec("git", args, { cwd: root, on });
-          if (r.code !== 0) throw new Error(G.gitError(r));
-        }
+        await vcs.run(root, on, cmds);
         if (this.contextVersion === version && key() === context) after?.();
         if (done) notify({ title: done, level: "success", timeout: 3000 });
       } catch (e) {
@@ -188,12 +181,12 @@ export class Panel {
   commit(cx, push) {
     if (this.busy || this.loading) return;
     const message = this.message.trim() || (this.amend ? "" : this.suggestion());
-    const c = G.commitArgs({ message, amend: this.amend, signoff: this.signoff, mode: this.mode() });
+    const c = vcs.ops.commit({ message, amend: this.amend, signoff: this.signoff, mode: this.mode() });
     if (c.error) return this.fail(cx, c.error);
     let cmds = c.cmds;
     if (push) {
       // An amended commit that was already pushed needs a lease to replace it.
-      const p = G.pushArgs(this.branch ?? {}, this.remotes, { force: this.amend && Boolean(this.branch?.upstream) && this.branch.ahead === 0 });
+      const p = vcs.ops.push(this.branch ?? {}, this.remotes, { force: this.amend && Boolean(this.branch?.upstream) && this.branch.ahead === 0 });
       if (p.error) return this.fail(cx, p.error);
       cmds = [...cmds, ...p.cmds];
     }
@@ -203,26 +196,26 @@ export class Panel {
 
   remote(cx, type, opts = {}) {
     const b = this.branch ?? {};
-    if (type === "fetch") return this.act(cx, "Fetch", G.fetchArgs(), { remote: true, done: "Fetched" });
+    if (type === "fetch") return this.act(cx, "Fetch", vcs.ops.fetch(), { remote: true, done: "Fetched" });
     if (type === "pull") {
-      const p = G.pullArgs(b, opts);
+      const p = vcs.ops.pull(b, opts);
       if (p.error) return this.fail(cx, p.error);
       return this.act(cx, "Pull", p.cmds, { remote: true, done: `Pulled ${b.upstream}` });
     }
-    const p = G.pushArgs(b, this.remotes, opts);
+    const p = vcs.ops.push(b, this.remotes, opts);
     if (p.error) return this.fail(cx, p.error);
     this.act(cx, opts.force ? "Force push" : "Push", p.cmds, { remote: true, done: `Pushed ${b.head}${p.remote ? ` to ${p.remote}` : ""}` });
   }
 
   stash(cx, staged) {
     if (staged ? !this.entries.some((e) => e.staged !== "none") : !this.entries.length) return this.fail(cx, staged ? "Nothing staged to stash" : "Nothing to stash");
-    this.act(cx, "Stash", G.stashPushArgs(this.message, { staged }), { after: () => this.clearMessage() });
+    this.act(cx, "Stash", vcs.ops.stashPush(this.message, { staged }), { after: () => this.clearMessage() });
   }
 
   uncommit(cx) {
     if (!this.last) return;
     const subject = this.last.subject;
-    this.act(cx, "Uncommit", G.uncommitArgs(this.last.parents.length > 0), {
+    this.act(cx, "Uncommit", vcs.ops.uncommit(this.last.parents.length > 0), {
       after: () => { if (!this.message.trim()) { this.message = subject; this.editor.set_value(subject); } } });
   }
 
@@ -233,8 +226,8 @@ export class Panel {
       // The whole last message, body too.
       const root = this.root, on = this.on, context = this.context, version = this.contextVersion;
       cx.spawn(async (cx) => {
-        const r = await exec("git", [...G.READ, "log", "-1", "--format=%B"], { cwd: root, on });
-        if (this.contextVersion === version && key() === context && r.code === 0 && this.amend && !this.message.trim()) { this.message = r.stdout.trim(); this.editor.set_value(this.message); }
+        const text = await vcs.lastMessage(root, on);
+        if (this.contextVersion === version && key() === context && text !== null && this.amend && !this.message.trim()) { this.message = text; this.editor.set_value(this.message); }
         cx.notify();
       });
     }
@@ -298,23 +291,23 @@ export class Panel {
   fileMenu(e, cx) {
     const staged = e.staged === "all";
     this.menu([
-      { label: staged ? "Unstage" : e.conflict ? "Mark resolved" : "Stage", icon: staged ? "minus" : "plus", run: (cx) => this.act(cx, staged ? "Unstage" : "Stage", G.toggleArgs(e, this.hasHead)) },
+      { label: staged ? "Unstage" : e.conflict ? "Mark resolved" : "Stage", icon: staged ? "minus" : "plus", run: (cx) => this.act(cx, staged ? "Unstage" : "Stage", vcs.ops.toggle(e, this.hasHead)) },
       { label: "Show diff", icon: "diff", run: (cx) => this.pick(e, cx) },
       { separator: true },
       { label: "Copy path", icon: "copy", copy: e.path },
       { label: "Copy full path", icon: "copy", copy: `${this.root}/${e.path}` },
       { separator: true },
-      { label: e.untracked ? "Trash file" : "Discard changes", icon: e.untracked ? "trash" : "undo", danger: true, run: (cx) => this.act(cx, "Discard", G.discardArgs(e, this.hasHead)) },
+      { label: e.untracked ? "Trash file" : "Discard changes", icon: e.untracked ? "trash" : "undo", danger: true, run: (cx) => this.act(cx, "Discard", vcs.ops.discard(e, this.hasHead)) },
     ], cx);
   }
 
   stashMenu(s, cx) {
     this.menu([
-      { label: "Apply", icon: "check", hint: "keep", run: (cx) => this.act(cx, "Apply stash", G.stashArgs("apply", s.ref)) },
-      { label: "Pop", icon: "fetch", hint: "apply & drop", run: (cx) => this.act(cx, "Pop stash", G.stashArgs("pop", s.ref)) },
+      { label: "Apply", icon: "check", hint: "keep", run: (cx) => this.act(cx, "Apply stash", vcs.ops.stash("apply", s.ref)) },
+      { label: "Pop", icon: "fetch", hint: "apply & drop", run: (cx) => this.act(cx, "Pop stash", vcs.ops.stash("pop", s.ref)) },
       { label: "Show diff", icon: "diff", run: (cx) => this.pick(s, cx) },
       { separator: true },
-      { label: "Drop", icon: "trash", danger: true, run: (cx) => this.act(cx, "Drop stash", G.stashArgs("drop", s.ref)) },
+      { label: "Drop", icon: "trash", danger: true, run: (cx) => this.act(cx, "Drop stash", vcs.ops.stash("drop", s.ref)) },
     ], cx);
   }
 
@@ -323,9 +316,9 @@ export class Panel {
     const refs = c.refs ?? [], local = refs.filter((r) => r.kind === "branch" && r.name !== current);
     const remote = refs.filter((r) => r.kind === "remote" && !refs.some((b) => b.kind === "branch" && r.name.endsWith(`/${b.name}`)));
     this.menu([
-      ...local.map((r) => ({ label: `Checkout ${r.name}`, icon: "branch", run: (cx) => this.act(cx, "Checkout", G.checkoutArgs(r.name), { done: `Switched to ${r.name}` }) })),
-      ...remote.map((r) => ({ label: `Checkout ${r.name}`, icon: "cloud", hint: "track", run: (cx) => this.act(cx, "Checkout", G.checkoutRemoteArgs(r.name), { done: `Tracking ${r.name}` }) })),
-      !head && { label: "Checkout this commit", icon: "commit", hint: "detached", run: (cx) => this.act(cx, "Checkout", G.detachArgs(c.hash), { done: `Checked out ${c.short}` }) },
+      ...local.map((r) => ({ label: `Checkout ${r.name}`, icon: "branch", run: (cx) => this.act(cx, "Checkout", vcs.ops.checkout(r.name), { done: `Switched to ${r.name}` }) })),
+      ...remote.map((r) => ({ label: `Checkout ${r.name}`, icon: "cloud", hint: "track", run: (cx) => this.act(cx, "Checkout", vcs.ops.checkoutRemote(r.name), { done: `Tracking ${r.name}` }) })),
+      !head && { label: "Checkout this commit", icon: "commit", hint: "detached", run: (cx) => this.act(cx, "Checkout", vcs.ops.detach(c.hash), { done: `Checked out ${c.short}` }) },
       { separator: true },
       { label: "Show diff", icon: "diff", run: (cx) => this.pick(c, cx) },
       { label: "Copy hash", icon: "copy", hint: "⌘C", copy: c.hash },
@@ -333,22 +326,22 @@ export class Panel {
       { label: "Copy message", icon: "copy", copy: c.subject },
       { separator: true },
       head && { label: "Uncommit", icon: "undo", hint: "keep changes staged", run: (cx) => this.uncommit(cx) },
-      { label: "Revert commit", icon: "reset", run: (cx) => this.act(cx, "Revert", G.revertArgs(c.hash), { done: `Reverted ${c.short}` }) },
+      { label: "Revert commit", icon: "reset", run: (cx) => this.act(cx, "Revert", vcs.ops.revert(c.hash), { done: `Reverted ${c.short}` }) },
     ], cx, 270);
   }
 
   optionsMenu(cx) {
     const any = this.entries.length > 0, tracked = this.entries.some((e) => !e.untracked), untracked = this.entries.some((e) => e.untracked);
     this.menu([
-      { label: "Stage all", icon: "plus", disabled: !any, run: (cx) => this.act(cx, "Stage", G.stageAllArgs()) },
-      { label: "Unstage all", icon: "minus", disabled: !this.entries.some((e) => e.staged !== "none"), run: (cx) => this.act(cx, "Unstage", G.unstageAllArgs(this.hasHead)) },
+      { label: "Stage all", icon: "plus", disabled: !any, run: (cx) => this.act(cx, "Stage", vcs.ops.stageAll()) },
+      { label: "Unstage all", icon: "minus", disabled: !this.entries.some((e) => e.staged !== "none"), run: (cx) => this.act(cx, "Unstage", vcs.ops.unstageAll(this.hasHead)) },
       { separator: true },
       { label: "Stash all", icon: "stash", disabled: !any, run: (cx) => this.stash(cx, false) },
       { label: "Stash staged", icon: "stash", disabled: !this.entries.some((e) => e.staged !== "none"), run: (cx) => this.stash(cx, true) },
-      { label: "Pop latest stash", icon: "fetch", disabled: !this.stashes.length, run: (cx) => this.act(cx, "Pop stash", G.stashArgs("pop", "stash@{0}")) },
+      { label: "Pop latest stash", icon: "fetch", disabled: !this.stashes.length, run: (cx) => this.act(cx, "Pop stash", vcs.ops.stash("pop", "stash@{0}")) },
       { separator: true },
-      { label: "Discard tracked changes", icon: "undo", danger: true, disabled: !tracked, run: (cx) => this.act(cx, "Discard", G.discardTrackedArgs(this.hasHead)) },
-      { label: "Trash untracked files", icon: "trash", danger: true, disabled: !untracked, run: (cx) => this.act(cx, "Trash", G.trashUntrackedArgs()) },
+      { label: "Discard tracked changes", icon: "undo", danger: true, disabled: !tracked, run: (cx) => this.act(cx, "Discard", vcs.ops.discardTracked(this.hasHead)) },
+      { label: "Trash untracked files", icon: "trash", danger: true, disabled: !untracked, run: (cx) => this.act(cx, "Trash", vcs.ops.trashUntracked()) },
     ], cx);
   }
 
@@ -381,10 +374,9 @@ export class Panel {
     if (!this.root) return;
     const root = this.root, on = this.on, current = this.branch?.head;
     cx.spawn(async (cx) => {
-      const r = await exec("git", [...G.READ, ...G.BRANCHES], { cwd: root, on });
-      const names = r.code === 0 ? r.stdout.split("\n").filter(Boolean) : [];
+      const names = await vcs.branches(root, on);
       this.menu([
-        ...names.map((n) => ({ label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", G.checkoutArgs(n), { done: `Switched to ${n}` }) })),
+        ...names.map((n) => ({ label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", vcs.ops.checkout(n), { done: `Switched to ${n}` }) })),
         { separator: true },
         current && { label: "Copy branch name", icon: "copy", copy: current },
       ], cx, 280);
@@ -462,14 +454,14 @@ export class Panel {
       .on_hover((h, cx) => { if (h) this.hovered = id; else if (this.hovered === id) this.hovered = null; cx.notify(); })
       .on_click((_ev, cx) => this.pick(e, cx))
       .on_mouse_down("right", (_ev, cx) => { cx.stop_propagation(); this.fileMenu(e, cx); })
-      .child(this.checkbox(`stage-${id}`, e.staged, t, (cx) => this.act(cx, e.staged === "all" ? "Unstage" : "Stage", G.toggleArgs(e, this.hasHead))))
+      .child(this.checkbox(`stage-${id}`, e.staged, t, (cx) => this.act(cx, e.staged === "all" ? "Unstage" : "Stage", vcs.ops.toggle(e, this.hasHead))))
       .child(div().w(10).flex_none().text_size(11).text_color(color).child(e.untracked ? "U" : e.status))
       .child(h_flex().flex_1().min_w(0).items_center()
         .child(div().max_w(240).min_w(0).truncate().text_color(e.status === "D" ? t.muted : t.foreground).when(e.status === "D", (el) => el.line_through()).child(name))
         .when(!tree, (el) => el.child(div().pl(6).min_w(0).flex_1().truncate().text_size(11).text_color(t.dim).child(parts.join("/")))))
       .when(hovered, (el) => el
         .child(this.iconButton(`discard-${id}`, e.untracked ? "trash" : "undo", e.untracked ? "Trash file" : "Discard changes",
-          (cx) => this.arm(`discard-${id}`, cx, () => this.act(cx, "Discard", G.discardArgs(e, this.hasHead))), t, { danger: true })))
+          (cx) => this.arm(`discard-${id}`, cx, () => this.act(cx, "Discard", vcs.ops.discard(e, this.hasHead))), t, { danger: true })))
       .when(!hovered && !e.untracked, (el) => el
         .child(div().text_size(11).text_color(t.ansi2).child(`+${e.add}`))
         .child(div().text_size(11).text_color(t.ansi1).child(`−${e.del}`)));
@@ -507,9 +499,9 @@ export class Panel {
       .child(div().flex_1().min_w(0).truncate().child(s.subject || s.ref))
       .when(!hovered, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(s.when)))
       .when(hovered, (el) => el
-        .child(this.iconButton(`apply-${s.ref}`, "check", "Apply (keep the stash)", (cx) => this.act(cx, "Apply stash", G.stashArgs("apply", s.ref)), t))
-        .child(this.iconButton(`pop-${s.ref}`, "fetch", "Pop (apply and drop)", (cx) => this.act(cx, "Pop stash", G.stashArgs("pop", s.ref)), t))
-        .child(this.iconButton(`drop-${s.ref}`, "trash", "Drop", (cx) => this.arm(`drop-${s.ref}`, cx, () => this.act(cx, "Drop stash", G.stashArgs("drop", s.ref))), t, { danger: true })));
+        .child(this.iconButton(`apply-${s.ref}`, "check", "Apply (keep the stash)", (cx) => this.act(cx, "Apply stash", vcs.ops.stash("apply", s.ref)), t))
+        .child(this.iconButton(`pop-${s.ref}`, "fetch", "Pop (apply and drop)", (cx) => this.act(cx, "Pop stash", vcs.ops.stash("pop", s.ref)), t))
+        .child(this.iconButton(`drop-${s.ref}`, "trash", "Drop", (cx) => this.arm(`drop-${s.ref}`, cx, () => this.act(cx, "Drop stash", vcs.ops.stash("drop", s.ref))), t, { danger: true })));
   }
 
   // A row of the graph picked: the uncommitted row shows every change.
@@ -576,7 +568,7 @@ export class Panel {
       .child(this.pills("layout", [["unified", "rows", "Diff in one column"], ["split", "columns", "Diff in two columns: before | after"]], getLayout(), (m, cx) => { setLayout(m); cx.notify(); }, t))
       .child(this.iconButton("options", "sliders", "More", (cx) => this.optionsMenu(cx), t))
       .child(this.iconButton("stage-all", allStaged ? "minus" : "plus", allStaged ? "Unstage everything" : "Stage everything",
-        (cx) => this.act(cx, allStaged ? "Unstage" : "Stage", allStaged ? G.unstageAllArgs(this.hasHead) : G.stageAllArgs()), t, { label: allStaged ? "Unstage All" : "Stage All", disabled: busy || !any }));
+        (cx) => this.act(cx, allStaged ? "Unstage" : "Stage", allStaged ? vcs.ops.unstageAll(this.hasHead) : vcs.ops.stageAll()), t, { label: allStaged ? "Unstage All" : "Stage All", disabled: busy || !any }));
   }
 
   branchRow(t) {
