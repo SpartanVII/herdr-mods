@@ -1,0 +1,6 @@
+{
+  "name": "herdr-agent-resume",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node tests/resume.test.mjs" }
+}
