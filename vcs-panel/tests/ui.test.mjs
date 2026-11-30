@@ -5,13 +5,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
+import { posix, dirname } from "node:path"; const join = posix.join;
 import { fileURLToPath, pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 
-const here = dirname(fileURLToPath(import.meta.url)), modDir = join(here, "../mods/git-changes");
+const here = dirname(fileURLToPath(import.meta.url)).split(String.fromCharCode(92)).join("/"), modDir = join(here, "../mods/git-changes");
 // realpathSync: on macOS the temp folder is a symlink, and git reports the real path.
-const base = realpathSync(mkdtempSync(join(tmpdir(), "herdr-git-changes-ui-")));
+const base = realpathSync(mkdtempSync(join(tmpdir(), "herdr-git-changes-ui-"))).split(String.fromCharCode(92)).join("/");
 
 // --- the stand-in -------------------------------------------------------------
 
