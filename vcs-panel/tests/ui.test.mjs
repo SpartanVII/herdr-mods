@@ -206,6 +206,12 @@ await test("clicking a file opens one diff tab in the main area", async () => {
   assert.equal(H.shared["git-changes.view"].sp1.tab, "tb2", "the tab claimed its entry");
 });
 
+await test("the diff pane is named after the repository's VCS", async () => {
+  const rename = H.runs.find(([n]) => n === "pane.rename");
+  assert.deepEqual(rename?.[1], { pane: "p2", name: "Git changes" });
+  H.panes.find((p) => p.pane === "p2").name = "Git changes";
+});
+
 await test("the diff tab shows the file, one column, with both line numbers", async () => {
   const tree = diff.render(cx), all = texts(tree);
   assert.ok(all.includes("src/app.ts"), "title");
@@ -241,6 +247,18 @@ await test("picking another file reuses the tab and renames it", async () => {
   const all = texts(diff.render(cx));
   assert.ok(all.includes("docs/usage.md"), "retitled");
   assert.ok(all.includes("u"), "the untracked file's text");
+});
+
+await test("the close button closes the diff tab, even when its entry lost the tab", async () => {
+  H.runs = [];
+  click(diff.render(cx), "gc-diff-close");
+  assert.deepEqual(H.runs.filter(([n]) => n === "tab.close").map(([, a]) => a), [{ id: "tb2" }]);
+  const view = H.shared["git-changes.view"];
+  H.shared["git-changes.view"] = { ...view, sp1: { ...view.sp1, tab: null } };
+  H.runs = [];
+  click(diff.render(cx), "gc-diff-close");
+  assert.deepEqual(H.runs.filter(([n]) => n === "tab.close").map(([, a]) => a), [{ id: "tb2" }]);
+  H.shared["git-changes.view"] = view;
 });
 
 await test("closing the tab, then picking again, makes a new one", async () => {

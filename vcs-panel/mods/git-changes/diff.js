@@ -102,6 +102,23 @@ export class DiffView {
     if (tab) setShared("git-changes.view", { ...(shared("git-changes.view") ?? {}), [this.space]: { ...e, tab, opening: null } });
   }
 
+  // This copy's pane: the claimed tab's, else the focused one of this mod, else the
+  // one in this space's shown tab (the close button is clicked in a shown tab).
+  myPane() {
+    const mine = panes().filter((p) => p.mod === "git-changes");
+    const claimed = liveTab(this.space, this.entry()?.tab);
+    const shown = new Set((spaces().find((s) => s.id === this.space)?.tabs ?? []).filter((t) => t.active).map((t) => t.id));
+    return (claimed && mine.find((p) => p.tab === claimed)) || mine.find((p) => p.focused) || mine.find((p) => shown.has(p.tab)) || null;
+  }
+
+  close() { const p = this.myPane(); run("tab.close", p ? { id: p.tab } : {}); }
+
+  // Name the pane after the repository's VCS, so its header says "Hg changes" instead of the mod's folder name.
+  nameAfter(vcs) {
+    const name = `${vcs.name === "hg" ? "Hg" : "Git"} changes`, p = this.myPane();
+    if (p && p.name !== name) run("pane.rename", { pane: p.pane, name });
+  }
+
   sync(cx) {
     const e = this.entry();
     const id = e ? `${e.at}` : null;
@@ -131,6 +148,7 @@ export class DiffView {
     cx.spawn(async (cx) => {
       try {
         const vcs = await vcsFor(root, on);
+        if (seen === this.seen) this.nameAfter(vcs);
         const { hasHead, untracked } = await vcs.diffContext(item, root, on);
         const lines = await loadDiff(item, { vcs, root, on, hasHead, untracked });
         if (seen !== this.seen) return;
@@ -167,7 +185,7 @@ export class DiffView {
         .child(this.toggle(t, layout))
         .child(h_flex().id("gc-diff-close").size(24).items_center().justify_center().rounded(5).cursor_pointer().text_color(t.muted).tooltip("Close")
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
-          .on_click(() => { const tab = this.entry()?.tab; if (tab) run("tab.close", { id: tab }); })
+          .on_click(() => this.close())
           .child(svg(icon("x")).size(13))))
       .child(h_flex().h(22).px(12).gap(8).items_center().text_size(11).text_color(t.dim)
         .child(div().flex_1().min_w(0).truncate().child(`${what} · ${this.root}`))
