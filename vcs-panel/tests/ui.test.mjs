@@ -384,6 +384,32 @@ await test("a running commit keeps its target but cannot clear a later context's
   } finally { H.exec = realExec; }
 });
 
+await test("an hg repository: the panel lists its changes, the checkbox picks a file and Commit commits only that one", async () => {
+  const hgrc = join(base, "hgrc"); writeFileSync(hgrc, "");
+  const hgEnv = { ...env, HGRCPATH: hgrc, HGUSER: "T <t@t>", HGPLAIN: "1" };
+  const realExec = H.exec;
+  H.exec = async (cmd, args, { cwd }) => { const r = spawnSync(cmd, args, { cwd, env: hgEnv, encoding: "utf8", timeout: 20000 }); return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" }; };
+  const dir = join(base, "hgrepo"), hg = (...a) => execFileSync("hg", a, { cwd: dir, env: hgEnv, encoding: "utf8" });
+  try {
+    mkdirSync(dir); hg("init");
+    writeFileSync(join(dir, "a.txt"), "1\n"); writeFileSync(join(dir, "b.txt"), "1\n"); hg("add", "-q"); hg("commit", "-q", "-m", "init");
+    writeFileSync(join(dir, "a.txt"), "2\n"); writeFileSync(join(dir, "b.txt"), "2\n");
+    H.currentProps = { folder: dir };
+    panel.tab = "changes";
+    panel.refresh(cx); await settle();
+    assert.equal(panel.error, null);
+    assert.equal(panel.vcs.name, "hg");
+    assert.deepEqual(panel.entries.map((e) => e.path).sort(), ["a.txt", "b.txt"]);
+    assert.equal(panel.branch.head, "default");
+    byId(panel.render(cx), "stage-a.txt").handlers.click({}, cx); await settle();
+    assert.equal(panel.entries.find((e) => e.path === "a.txt").staged, "all");
+    panel.message = "only a"; panel.editor.set_value("only a");
+    panel.commit(cx, false); await settle();
+    assert.equal(hg("log", "-l", "1", "-T", "{desc}"), "only a");
+    assert.equal(hg("status").trim(), "M b.txt", "b.txt was not picked, so it is still modified");
+  } finally { H.exec = realExec; H.currentProps = { folder: repo }; panel.refresh(cx); await settle(); }
+});
+
 // The welcome can leave Changes out of the tab bar ("workspace.panels"); opening the panel once puts its button back.
 const openPanel = async (panels) => {
   const saved = H.shared["workspace.panels"];

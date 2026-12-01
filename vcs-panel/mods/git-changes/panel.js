@@ -19,10 +19,7 @@ import * as G from "./git.js";
 import { icon, menuHeight } from "./menu.js";
 import { showInTab, shownIn, shownSource, getLayout, setLayout } from "./diff.js";
 import { History } from "./history.js";
-import { gitBackend } from "./vcs.js";
-
-// Every read and write of the repository goes through the backend.
-const vcs = gitBackend(exec);
+import { detect } from "./vcs.js";
 
 // The focused terminal's folder, or `props.folder` when opened as a pane on one repository.
 function location() {
@@ -107,9 +104,11 @@ export class Panel {
     this.loading = true; this.again = false;
     cx.spawn(async (cx) => {
       try {
-        const root = await vcs.root(cwd, on);
+        // Every read and write goes through the backend of the nearest repository, git or hg.
+        const found = await detect(exec, cwd, on);
         if (key() !== context) return;
-        if (root === null) { this.reset(); this.error = "Not a git repository"; return; }
+        if (found === null) { this.reset(); this.error = "Not a git or hg repository"; return; }
+        const { vcs, root } = found;
         const { status: s, hasHead, numstat, stashes, remotes, last } = await vcs.read(root, on);
         if (key() !== context) return;
         // The graph is read only while it shows; switching to it reads it.
@@ -117,7 +116,7 @@ export class Panel {
         if (key() !== context) return;
         this.entries = s.entries.slice(0, G.LIMIT).map((e) => ({ ...e, area: "file", add: 0, del: 0, ...(numstat[e.path] ?? {}) }));
         this.limited = s.entries.length > G.LIMIT;
-        this.root = root; this.on = on; this.branch = s.branch; this.hasHead = hasHead;
+        this.root = root; this.on = on; this.vcs = vcs; this.branch = s.branch; this.hasHead = hasHead;
         this.stashes = stashes.map((x) => ({ ...x, area: "stash" }));
         this.remotes = remotes;
         this.last = last ? { ...last, area: "commit" } : null;
@@ -156,7 +155,7 @@ export class Panel {
   // work for the busy label and errors; remote work always toasts.
   act(cx, what, cmds, { done, remote, after } = {}) {
     if (!this.root || this.busy || this.context !== key()) return;
-    const root = this.root, on = this.on, context = this.context, version = this.contextVersion;
+    const root = this.root, on = this.on, vcs = this.vcs, context = this.context, version = this.contextVersion;
     this.busy = what; this.note = null; this.armed = null;
     cx.spawn(async (cx) => {
       try {
@@ -184,12 +183,12 @@ export class Panel {
   commit(cx, push) {
     if (this.busy || this.loading) return;
     const message = this.message.trim() || (this.amend ? "" : this.suggestion());
-    const c = vcs.ops.commit({ message, amend: this.amend, signoff: this.signoff, mode: this.mode() });
+    const c = this.vcs.ops.commit({ message, amend: this.amend, signoff: this.signoff, mode: this.mode() });
     if (c.error) return this.fail(cx, c.error);
     let cmds = c.cmds;
     if (push) {
       // An amended commit that was already pushed needs a lease to replace it.
-      const p = vcs.ops.push(this.branch ?? {}, this.remotes, { force: this.amend && Boolean(this.branch?.upstream) && this.branch.ahead === 0 });
+      const p = this.vcs.ops.push(this.branch ?? {}, this.remotes, { force: this.amend && Boolean(this.branch?.upstream) && this.branch.ahead === 0 });
       if (p.error) return this.fail(cx, p.error);
       cmds = [...cmds, ...p.cmds];
     }
@@ -199,26 +198,26 @@ export class Panel {
 
   remote(cx, type, opts = {}) {
     const b = this.branch ?? {};
-    if (type === "fetch") return this.act(cx, "Fetch", vcs.ops.fetch(), { remote: true, done: "Fetched" });
+    if (type === "fetch") return this.act(cx, "Fetch", this.vcs.ops.fetch(), { remote: true, done: "Fetched" });
     if (type === "pull") {
-      const p = vcs.ops.pull(b, opts);
+      const p = this.vcs.ops.pull(b, opts);
       if (p.error) return this.fail(cx, p.error);
       return this.act(cx, "Pull", p.cmds, { remote: true, done: `Pulled ${b.upstream}` });
     }
-    const p = vcs.ops.push(b, this.remotes, opts);
+    const p = this.vcs.ops.push(b, this.remotes, opts);
     if (p.error) return this.fail(cx, p.error);
     this.act(cx, opts.force ? "Force push" : "Push", p.cmds, { remote: true, done: `Pushed ${b.head}${p.remote ? ` to ${p.remote}` : ""}` });
   }
 
   stash(cx, staged) {
     if (staged ? !this.entries.some((e) => e.staged !== "none") : !this.entries.length) return this.fail(cx, staged ? "Nothing staged to stash" : "Nothing to stash");
-    this.act(cx, "Stash", vcs.ops.stashPush(this.message, { staged }), { after: () => this.clearMessage() });
+    this.act(cx, "Stash", this.vcs.ops.stashPush(this.message, { staged }), { after: () => this.clearMessage() });
   }
 
   uncommit(cx) {
     if (!this.last) return;
     const subject = this.last.subject;
-    this.act(cx, "Uncommit", vcs.ops.uncommit(this.last.parents.length > 0), {
+    this.act(cx, "Uncommit", this.vcs.ops.uncommit(this.last.parents.length > 0), {
       after: () => { if (!this.message.trim()) { this.message = subject; this.editor.set_value(subject); } } });
   }
 
@@ -227,7 +226,7 @@ export class Panel {
     this.amend = !this.amend;
     if (this.amend && !this.message.trim() && this.last) {
       // The whole last message, body too.
-      const root = this.root, on = this.on, context = this.context, version = this.contextVersion;
+      const root = this.root, on = this.on, vcs = this.vcs, context = this.context, version = this.contextVersion;
       cx.spawn(async (cx) => {
         const text = await vcs.lastMessage(root, on);
         if (this.contextVersion === version && key() === context && text !== null && this.amend && !this.message.trim()) { this.message = text; this.editor.set_value(this.message); }
@@ -294,23 +293,23 @@ export class Panel {
   fileMenu(e, cx) {
     const staged = e.staged === "all";
     this.menu([
-      { label: staged ? "Unstage" : e.conflict ? "Mark resolved" : "Stage", icon: staged ? "minus" : "plus", run: (cx) => this.act(cx, staged ? "Unstage" : "Stage", vcs.ops.toggle(e, this.hasHead)) },
+      { label: staged ? "Unstage" : e.conflict ? "Mark resolved" : "Stage", icon: staged ? "minus" : "plus", run: (cx) => this.act(cx, staged ? "Unstage" : "Stage", this.vcs.ops.toggle(e, this.hasHead)) },
       { label: "Show diff", icon: "diff", run: (cx) => this.pick(e, cx) },
       { separator: true },
       { label: "Copy path", icon: "copy", copy: e.path },
       { label: "Copy full path", icon: "copy", copy: `${this.root}/${e.path}` },
       { separator: true },
-      { label: e.untracked ? "Trash file" : "Discard changes", icon: e.untracked ? "trash" : "undo", danger: true, run: (cx) => this.act(cx, "Discard", vcs.ops.discard(e, this.hasHead)) },
+      { label: e.untracked ? "Trash file" : "Discard changes", icon: e.untracked ? "trash" : "undo", danger: true, run: (cx) => this.act(cx, "Discard", this.vcs.ops.discard(e, this.hasHead)) },
     ], cx);
   }
 
   stashMenu(s, cx) {
     this.menu([
-      { label: "Apply", icon: "check", hint: "keep", run: (cx) => this.act(cx, "Apply stash", vcs.ops.stash("apply", s.ref)) },
-      { label: "Pop", icon: "fetch", hint: "apply & drop", run: (cx) => this.act(cx, "Pop stash", vcs.ops.stash("pop", s.ref)) },
+      { label: "Apply", icon: "check", hint: "keep", run: (cx) => this.act(cx, "Apply stash", this.vcs.ops.stash("apply", s.ref)) },
+      { label: "Pop", icon: "fetch", hint: "apply & drop", run: (cx) => this.act(cx, "Pop stash", this.vcs.ops.stash("pop", s.ref)) },
       { label: "Show diff", icon: "diff", run: (cx) => this.pick(s, cx) },
       { separator: true },
-      { label: "Drop", icon: "trash", danger: true, run: (cx) => this.act(cx, "Drop stash", vcs.ops.stash("drop", s.ref)) },
+      { label: "Drop", icon: "trash", danger: true, run: (cx) => this.act(cx, "Drop stash", this.vcs.ops.stash("drop", s.ref)) },
     ], cx);
   }
 
@@ -319,9 +318,9 @@ export class Panel {
     const refs = c.refs ?? [], local = refs.filter((r) => r.kind === "branch" && r.name !== current);
     const remote = refs.filter((r) => r.kind === "remote" && !refs.some((b) => b.kind === "branch" && r.name.endsWith(`/${b.name}`)));
     this.menu([
-      ...local.map((r) => ({ label: `Checkout ${r.name}`, icon: "branch", run: (cx) => this.act(cx, "Checkout", vcs.ops.checkout(r.name), { done: `Switched to ${r.name}` }) })),
-      ...remote.map((r) => ({ label: `Checkout ${r.name}`, icon: "cloud", hint: "track", run: (cx) => this.act(cx, "Checkout", vcs.ops.checkoutRemote(r.name), { done: `Tracking ${r.name}` }) })),
-      !head && { label: "Checkout this commit", icon: "commit", hint: "detached", run: (cx) => this.act(cx, "Checkout", vcs.ops.detach(c.hash), { done: `Checked out ${c.short}` }) },
+      ...local.map((r) => ({ label: `Checkout ${r.name}`, icon: "branch", run: (cx) => this.act(cx, "Checkout", this.vcs.ops.checkout(r.name), { done: `Switched to ${r.name}` }) })),
+      ...remote.map((r) => ({ label: `Checkout ${r.name}`, icon: "cloud", hint: "track", run: (cx) => this.act(cx, "Checkout", this.vcs.ops.checkoutRemote(r.name), { done: `Tracking ${r.name}` }) })),
+      !head && { label: "Checkout this commit", icon: "commit", hint: "detached", run: (cx) => this.act(cx, "Checkout", this.vcs.ops.detach(c.hash), { done: `Checked out ${c.short}` }) },
       { separator: true },
       { label: "Show diff", icon: "diff", run: (cx) => this.pick(c, cx) },
       { label: "Copy hash", icon: "copy", hint: "⌘C", copy: c.hash },
@@ -329,22 +328,22 @@ export class Panel {
       { label: "Copy message", icon: "copy", copy: c.subject },
       { separator: true },
       head && { label: "Uncommit", icon: "undo", hint: "keep changes staged", run: (cx) => this.uncommit(cx) },
-      { label: "Revert commit", icon: "reset", run: (cx) => this.act(cx, "Revert", vcs.ops.revert(c.hash), { done: `Reverted ${c.short}` }) },
+      { label: "Revert commit", icon: "reset", run: (cx) => this.act(cx, "Revert", this.vcs.ops.revert(c.hash), { done: `Reverted ${c.short}` }) },
     ], cx, 270);
   }
 
   optionsMenu(cx) {
     const any = this.entries.length > 0, tracked = this.entries.some((e) => !e.untracked), untracked = this.entries.some((e) => e.untracked);
     this.menu([
-      { label: "Stage all", icon: "plus", disabled: !any, run: (cx) => this.act(cx, "Stage", vcs.ops.stageAll()) },
-      { label: "Unstage all", icon: "minus", disabled: !this.entries.some((e) => e.staged !== "none"), run: (cx) => this.act(cx, "Unstage", vcs.ops.unstageAll(this.hasHead)) },
+      { label: "Stage all", icon: "plus", disabled: !any, run: (cx) => this.act(cx, "Stage", this.vcs.ops.stageAll()) },
+      { label: "Unstage all", icon: "minus", disabled: !this.entries.some((e) => e.staged !== "none"), run: (cx) => this.act(cx, "Unstage", this.vcs.ops.unstageAll(this.hasHead)) },
       { separator: true },
       { label: "Stash all", icon: "stash", disabled: !any, run: (cx) => this.stash(cx, false) },
       { label: "Stash staged", icon: "stash", disabled: !this.entries.some((e) => e.staged !== "none"), run: (cx) => this.stash(cx, true) },
-      { label: "Pop latest stash", icon: "fetch", disabled: !this.stashes.length, run: (cx) => this.act(cx, "Pop stash", vcs.ops.stash("pop", "stash@{0}")) },
+      { label: "Pop latest stash", icon: "fetch", disabled: !this.stashes.length, run: (cx) => this.act(cx, "Pop stash", this.vcs.ops.stash("pop", "stash@{0}")) },
       { separator: true },
-      { label: "Discard tracked changes", icon: "undo", danger: true, disabled: !tracked, run: (cx) => this.act(cx, "Discard", vcs.ops.discardTracked(this.hasHead)) },
-      { label: "Trash untracked files", icon: "trash", danger: true, disabled: !untracked, run: (cx) => this.act(cx, "Trash", vcs.ops.trashUntracked()) },
+      { label: "Discard tracked changes", icon: "undo", danger: true, disabled: !tracked, run: (cx) => this.act(cx, "Discard", this.vcs.ops.discardTracked(this.hasHead)) },
+      { label: "Trash untracked files", icon: "trash", danger: true, disabled: !untracked, run: (cx) => this.act(cx, "Trash", this.vcs.ops.trashUntracked()) },
     ], cx);
   }
 
@@ -375,11 +374,11 @@ export class Panel {
 
   branchMenu(cx) {
     if (!this.root) return;
-    const root = this.root, on = this.on, current = this.branch?.head;
+    const root = this.root, on = this.on, vcs = this.vcs, current = this.branch?.head;
     cx.spawn(async (cx) => {
       const names = await vcs.branches(root, on);
       this.menu([
-        ...names.map((n) => ({ label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", vcs.ops.checkout(n), { done: `Switched to ${n}` }) })),
+        ...names.map((n) => ({ label: n, check: n === current, run: (cx) => n !== current && this.act(cx, "Switch branch", this.vcs.ops.checkout(n), { done: `Switched to ${n}` }) })),
         { separator: true },
         current && { label: "Copy branch name", icon: "copy", copy: current },
       ], cx, 280);
@@ -457,14 +456,14 @@ export class Panel {
       .on_hover((h, cx) => { if (h) this.hovered = id; else if (this.hovered === id) this.hovered = null; cx.notify(); })
       .on_click((_ev, cx) => this.pick(e, cx))
       .on_mouse_down("right", (_ev, cx) => { cx.stop_propagation(); this.fileMenu(e, cx); })
-      .child(this.checkbox(`stage-${id}`, e.staged, t, (cx) => this.act(cx, e.staged === "all" ? "Unstage" : "Stage", vcs.ops.toggle(e, this.hasHead))))
+      .child(this.checkbox(`stage-${id}`, e.staged, t, (cx) => this.act(cx, e.staged === "all" ? "Unstage" : "Stage", this.vcs.ops.toggle(e, this.hasHead))))
       .child(div().w(10).flex_none().text_size(11).text_color(color).child(e.untracked ? "U" : e.status))
       .child(h_flex().flex_1().min_w(0).items_center()
         .child(div().max_w(240).min_w(0).truncate().text_color(e.status === "D" ? t.muted : t.foreground).when(e.status === "D", (el) => el.line_through()).child(name))
         .when(!tree, (el) => el.child(div().pl(6).min_w(0).flex_1().truncate().text_size(11).text_color(t.dim).child(parts.join("/")))))
       .when(hovered, (el) => el
         .child(this.iconButton(`discard-${id}`, e.untracked ? "trash" : "undo", e.untracked ? "Trash file" : "Discard changes",
-          (cx) => this.arm(`discard-${id}`, cx, () => this.act(cx, "Discard", vcs.ops.discard(e, this.hasHead))), t, { danger: true })))
+          (cx) => this.arm(`discard-${id}`, cx, () => this.act(cx, "Discard", this.vcs.ops.discard(e, this.hasHead))), t, { danger: true })))
       .when(!hovered && !e.untracked, (el) => el
         .child(div().text_size(11).text_color(t.ansi2).child(`+${e.add}`))
         .child(div().text_size(11).text_color(t.ansi1).child(`−${e.del}`)));
@@ -502,9 +501,9 @@ export class Panel {
       .child(div().flex_1().min_w(0).truncate().child(s.subject || s.ref))
       .when(!hovered, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(s.when)))
       .when(hovered, (el) => el
-        .child(this.iconButton(`apply-${s.ref}`, "check", "Apply (keep the stash)", (cx) => this.act(cx, "Apply stash", vcs.ops.stash("apply", s.ref)), t))
-        .child(this.iconButton(`pop-${s.ref}`, "fetch", "Pop (apply and drop)", (cx) => this.act(cx, "Pop stash", vcs.ops.stash("pop", s.ref)), t))
-        .child(this.iconButton(`drop-${s.ref}`, "trash", "Drop", (cx) => this.arm(`drop-${s.ref}`, cx, () => this.act(cx, "Drop stash", vcs.ops.stash("drop", s.ref))), t, { danger: true })));
+        .child(this.iconButton(`apply-${s.ref}`, "check", "Apply (keep the stash)", (cx) => this.act(cx, "Apply stash", this.vcs.ops.stash("apply", s.ref)), t))
+        .child(this.iconButton(`pop-${s.ref}`, "fetch", "Pop (apply and drop)", (cx) => this.act(cx, "Pop stash", this.vcs.ops.stash("pop", s.ref)), t))
+        .child(this.iconButton(`drop-${s.ref}`, "trash", "Drop", (cx) => this.arm(`drop-${s.ref}`, cx, () => this.act(cx, "Drop stash", this.vcs.ops.stash("drop", s.ref))), t, { danger: true })));
   }
 
   // A row of the graph picked: the uncommitted row shows every change.
@@ -571,7 +570,7 @@ export class Panel {
       .child(this.pills("layout", [["unified", "rows", "Diff in one column"], ["split", "columns", "Diff in two columns: before | after"]], getLayout(), (m, cx) => { setLayout(m); cx.notify(); }, t))
       .child(this.iconButton("options", "sliders", "More", (cx) => this.optionsMenu(cx), t))
       .child(this.iconButton("stage-all", allStaged ? "minus" : "plus", allStaged ? "Unstage everything" : "Stage everything",
-        (cx) => this.act(cx, allStaged ? "Unstage" : "Stage", allStaged ? vcs.ops.unstageAll(this.hasHead) : vcs.ops.stageAll()), t, { label: allStaged ? "Unstage All" : "Stage All", disabled: busy || !any }));
+        (cx) => this.act(cx, allStaged ? "Unstage" : "Stage", allStaged ? this.vcs.ops.unstageAll(this.hasHead) : this.vcs.ops.stageAll()), t, { label: allStaged ? "Unstage All" : "Stage All", disabled: busy || !any }));
   }
 
   branchRow(t) {

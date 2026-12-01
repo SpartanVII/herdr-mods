@@ -19,10 +19,10 @@ import { v_flex, h_flex, Scrollbar, v_virtual_list } from "gpui-base";
 import { exec, readTextFile, watchFolder, theme, settings, props, shared, setShared, spaces, panes, run } from "herdr";
 import * as G from "./git.js";
 import { icon } from "./menu.js";
-import { gitBackend } from "./vcs.js";
+import { detect, gitBackend } from "./vcs.js";
 
-// Every read of the repository goes through the backend.
-const vcs = gitBackend(exec);
+// Every read goes through the backend of the repository shown, git or hg (git if it can't tell).
+const vcsFor = async (root, on) => (await detect(exec, root, on))?.vcs ?? gitBackend(exec);
 
 const MAX = 5000;
 const clip = (line) => (line.length > 4000 ? line.slice(0, 4000) + "… (line truncated)" : line);
@@ -39,7 +39,7 @@ async function untrackedLines(root, on, path) {
 }
 
 // The diff's lines, ready for G.diffRows. `untracked` lists the untracked paths an "all" diff shows too.
-export async function loadDiff(item, { root, on, hasHead, untracked = [] }) {
+export async function loadDiff(item, { vcs, root, on, hasHead, untracked = [] }) {
   if (item.untracked) return untrackedLines(root, on, item.path);
   let lines = await vcs.diffLines(item, root, on, hasHead);
   if (item.area === "all") {
@@ -130,8 +130,9 @@ export class DiffView {
     const item = this.item, root = this.root, on = this.on, seen = this.seen;
     cx.spawn(async (cx) => {
       try {
+        const vcs = await vcsFor(root, on);
         const { hasHead, untracked } = await vcs.diffContext(item, root, on);
-        const lines = await loadDiff(item, { root, on, hasHead, untracked });
+        const lines = await loadDiff(item, { vcs, root, on, hasHead, untracked });
         if (seen !== this.seen) return;
         this.rows = G.diffRows(lines, { headers: item.area !== "file" }); this.pairs = null;
         this.width = Math.max(300, ...this.rows.map((r) => r.text.length * 7 + 20)); this.error = null;

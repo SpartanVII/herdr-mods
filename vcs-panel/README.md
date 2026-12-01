@@ -120,6 +120,25 @@ don't wake its file watcher.
 It reaches the network only through git, when you Fetch, Pull or Push. It reads
 and writes nothing outside the repository and Herdr's own state.
 
+## Mercurial
+
+The panel also works in Mercurial repositories. Each folder uses its nearest
+repository, git or hg, so a git repository inside an hg one gets git. The panel
+runs `hg` the same way, as argument lists, with `ui.slash` on and no prompts.
+
+Mercurial has no staging area, so a few things work differently:
+
+| In git | In hg |
+|---|---|
+| The checkbox stages a file | The checkbox picks the file for the next commit. Picks live in the panel, not in the repository, and a file loses its pick once it has no changes |
+| Commit commits what's staged | Commit commits the picked files (new and missing ones are added or removed first); with nothing picked, Commit Tracked commits every tracked change |
+| The checkbox on a conflict stages it | It marks the conflict resolved (`hg resolve -m`) |
+| Stash | Shelve (`hg shelve -u`, `unshelve`, `shelve --delete`) |
+| Branch menu | Named branches and bookmarks; picking one runs `hg update` |
+| Uncommit | `hg uncommit` (its extension is enabled for that call only) |
+| Fetch / Pull / Push | `hg pull` / `hg pull -u` (or `--rebase`) / `hg push -r .` |
+| Ahead | Draft changesets behind the checkout; "behind" is not shown, since it needs the network |
+
 ## Install
 
 From this folder (`vcs-panel/`):
