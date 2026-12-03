@@ -1,0 +1,6 @@
+{
+  "name": "herdr-prompt-panel",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node tests/prompts.test.mjs && node tests/ui.test.mjs" }
+}
