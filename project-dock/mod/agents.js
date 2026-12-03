@@ -50,8 +50,12 @@ const withClose = (el, id, t, close) => (close
   : el);
 
 // How far a row starts: under a project (`inset`), and one step more inside a
-// split tab's group (`nested`).
-const left = (inset, nested) => (inset ? 51 : 33) + (nested ? 16 : 0);
+// group (`nested`: a split tab's, or Saved). Under a project, a row starts where a
+// group's chevron does, so a group's rows read as its children.
+const left = (inset, nested) => (inset ? 37 : 33) + (nested ? 16 : 0);
+// Where a group's row starts: under a project, with the rows beside it; elsewhere
+// its chevron sits before them.
+const groupLeft = (inset) => (inset ? left(true, false) : left(false, false) - 14);
 
 // A row that can be dragged to reorder its tab: `drag` { down(), decorate(el) } from
 // the sidebar. down() runs on the row's own mouse-down, before it stops there.
@@ -67,7 +71,7 @@ const dragged = (el, drag) => (drag ? drag.decorate(el) : el);
 // menu (Rename…, Close), and its X closes the whole tab.
 export function tabRow(tab, ps, t, { inset = false, drag = null, close = null, folded = false, fold = null } = {}) {
   const icons = groupPrograms(ps).map((p) => icon(p, 13, t.muted) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted));
-  const row = h_flex().id(`space-tab-${tab.id}`).h(24).flex_none().pl(left(inset, false) - 14).pr(8).gap(7).items_center().rounded(6)
+  const row = h_flex().id(`space-tab-${tab.id}`).h(24).flex_none().pl(groupLeft(inset)).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer()
     .when(tab.active, (el) => el.bg(t.selected))
     .when(!tab.active, (el) => el.hover((st) => st.bg(t.hover)))
@@ -176,7 +180,7 @@ export function shellRow(p, t, { inset = false, nested = false, close = null, dr
 // A project's Saved group (its first row, folded unless opened): a chevron, an icon,
 // "Saved" and how many. A click folds or unfolds it.
 export function savedGroupRow(key, n, t, { folded, fold }) {
-  return h_flex().id(`saved-group-${key}`).h(24).flex_none().pl(left(true, false) - 14).pr(8).gap(7).items_center().rounded(6)
+  return h_flex().id(`saved-group-${key}`).h(24).flex_none().pl(groupLeft(true)).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer().text_color(t.muted).hover((st) => st.bg(t.hover))
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
     .on_click((_e, cx) => { cx.stop_propagation(); fold(cx); })
@@ -186,12 +190,14 @@ export function savedGroupRow(key, n, t, { folded, fold }) {
     .child(div().flex_none().text_size(11).text_color(t.dim).child(String(n)));
 }
 
-// A saved conversation's row, under its group: Claude's icon and its name. A click
+// A saved conversation's row, under its group: a history icon (not Claude's: nothing
+// runs yet) one step further in than the agents' icons, so it reads as Saved's, and
+// its name. A click
 // reopens it in a new terminal, right-click has Rename… and Remove, its X removes it
 // (on a second click, as any X).
-export function savedRow(e, t, { program = null, open, menu, close = null } = {}) {
-  const pic = icon(program, 13, t.muted) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted);
-  const row = h_flex().id(`saved-${e.id}`).h(24).flex_none().pl(left(true, true)).pr(8).gap(7).items_center().rounded(6)
+export function savedRow(e, t, { open, menu, close = null } = {}) {
+  const pic = svg("mods/project-dock/icons/history.svg").size(13).flex_none().text_color(t.dim);
+  const row = h_flex().id(`saved-${e.id}`).h(24).flex_none().pl(left(true, true) + 16).pr(8).gap(7).items_center().rounded(6)
     .text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
     .tooltip(`Reopen in a new terminal · ${e.folder}`)
     .on_mouse_down("left", (_e, cx) => cx.stop_propagation())

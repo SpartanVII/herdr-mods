@@ -389,9 +389,7 @@ export default class Spaces extends View {
     const group = savedGroupRow(hash(p.key), list.length, t, { folded, fold });
     if (folded) return [group];
     const known = knownFor(knownCache(), p.machine);
-    const program = known.find((a) => a.key === "claude") ?? null;
     return [group, ...list.map((e) => savedRow(e, t, {
-      program,
       open: () => {
         run(...resumePlan(p, p.machine, p.rows, known, e));
         setShared(STORE, touchSaved(store(), p.machine, p.id, e.id, Date.now()));
