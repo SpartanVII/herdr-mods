@@ -179,6 +179,16 @@ export function setProjectAgent(store, machine, id, agent) {
   return put(store, machine, { ...e, list });
 }
 
+// The store with project `id` replaced by fn(project); the same store when there's no
+// such project or fn hands back the same object.
+export function updateProject(store, machine, id, fn) {
+  const e = entry(store, machine), p = e.list.find((x) => x.id === id);
+  if (!p) return store;
+  const next = fn(p);
+  if (next === p) return store;
+  return put(store, machine, { ...e, list: e.list.map((x) => (x.id === id ? next : x)) });
+}
+
 // The space a project's + adds a tab to: the shown one, else its first main
 // checkout, else its first space; null when none is open.
 export function liveSpace(rows) {

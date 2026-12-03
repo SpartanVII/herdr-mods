@@ -2,5 +2,5 @@
   "name": "herdr-project-dock",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node tests/projects.test.mjs && node tests/launch.test.mjs" }
+  "scripts": { "test": "node tests/projects.test.mjs && node tests/launch.test.mjs && node tests/saved.test.mjs" }
 }
