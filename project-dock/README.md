@@ -32,6 +32,16 @@ A herdr-app sidebar where a **project and its space are one thing**.
 - **▾** lists the installed agents and a plain terminal: a click starts one, the star
   makes it this project's default. "Make … the default everywhere" sets the global one.
 - The default agent is `claude` until changed (shared key `project-dock.agent`).
+- **Saved conversations** (Claude Code only): right-click a Claude agent (its row or
+  inside its terminal) → **Save conversation**. It goes under its project, in a
+  **Saved** group shown first and folded until opened. A click reopens it in a new
+  terminal (`claude --resume <id>` in the conversation's folder: a tab in the
+  project's open space, else a new space), also from a closed project. Right-click
+  has Rename… (empty: the conversation's name again) and Remove; the X removes it on
+  a second click. The id and folder come from `~/.claude/sessions/<pid>.json` when
+  saving; they are kept in the project's entry (`saved`). Claude Code deletes
+  conversations after 30 days without activity, so an entry is dropped 30 days after
+  it was saved or last reopened from here. Agents on this computer only.
 - The installed agents are detected when the sidebar starts and every 5 minutes, and
   kept in shared key `project-dock.known`, so + and ▾ start them at once.
 - Right-click a project: New agent here, Choose agent…, Edit project…, Remove project.

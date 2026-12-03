@@ -172,3 +172,33 @@ export function shellRow(p, t, { inset = false, nested = false, close = null, dr
       .when(!title, (row) => row.child(div().flex_1())));
   return dragged(withClose(row, `space-shell-close-${p.pane}`, t, close), drag);
 }
+
+// A project's Saved group (its first row, folded unless opened): a chevron, an icon,
+// "Saved" and how many. A click folds or unfolds it.
+export function savedGroupRow(key, n, t, { folded, fold }) {
+  return h_flex().id(`saved-group-${key}`).h(24).flex_none().pl(left(true, false) - 14).pr(8).gap(7).items_center().rounded(6)
+    .text_size(12).cursor_pointer().text_color(t.muted).hover((st) => st.bg(t.hover))
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => { cx.stop_propagation(); fold(cx); })
+    .child(svg(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(11).flex_none().text_color(t.dim))
+    .child(svg("mods/workspace-chrome/archive.svg").size(13).flex_none().text_color(t.muted))
+    .child(div().min_w(0).flex_1().truncate().child("Saved"))
+    .child(div().flex_none().text_size(11).text_color(t.dim).child(String(n)));
+}
+
+// A saved conversation's row, under its group: Claude's icon and its name. A click
+// reopens it in a new terminal, right-click has Rename… and Remove, its X removes it
+// (on a second click, as any X).
+export function savedRow(e, t, { program = null, open, menu, close = null } = {}) {
+  const pic = icon(program, 13, t.muted) ?? svg("mods/workspace-chrome/terminal.svg").size(13).flex_none().text_color(t.muted);
+  const row = h_flex().id(`saved-${e.id}`).h(24).flex_none().pl(left(true, true)).pr(8).gap(7).items_center().rounded(6)
+    .text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
+    .tooltip(`Reopen in a new terminal · ${e.folder}`)
+    .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+    .on_click((_e, cx) => { cx.stop_propagation(); open(); })
+    .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); menu(); })
+    .child(pic)
+    .when(Boolean(close?.armed), (el) => el.child(div().min_w(0).flex_1().truncate().text_color(t.blocked).child("Click × again to remove")))
+    .when(!close?.armed, (el) => el.child(div().min_w(0).flex_1().truncate().text_color(t.muted).child(e.label)));
+  return withClose(row, `saved-close-${e.id}`, t, close);
+}

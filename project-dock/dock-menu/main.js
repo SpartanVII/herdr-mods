@@ -6,10 +6,22 @@
 // current name and the conversation's), not Herdr's prompt; "Close pane" closes the
 // space, unasked, when the pane is its last one (projects stay in project-dock's list).
 // project-dock's agent and terminal rows open this menu too (its openPaneMenu).
+// "Save conversation" (a Claude Code agent on this computer) saves it under its
+// project in project-dock (its "save" overlay does it and says so).
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, exec } from "herdr";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, agents, exec } from "herdr";
+
+// A Claude Code agent in this pane, on this computer (its ~/.claude is read here).
+// The same test as project-dock's isClaudeAgent (saved.js), which mods can't share.
+function savable(pane) {
+  const a = agents().find((x) => x.pane === pane);
+  if (![a?.app, a?.program?.key].some((k) => /^claude(-code)?$/i.test(String(k ?? "")))) return false;
+  const tab = panes().find((x) => x.pane === pane)?.tab;
+  const space = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === tab));
+  return Boolean(space) && !space.machine;
+}
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -53,6 +65,7 @@ function items(p, git) {
         ...(inTab
           ? [
               ["Rename", "project-dock.rename", { pane: tg.pane }],
+              ...(savable(tg.pane) ? [["Save conversation", "project-dock.save", { pane: tg.pane, terminal: tg.terminal }]] : []),
               ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
               ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
               ["Zoom", "pane.zoom", { pane: tg.pane }],
@@ -128,6 +141,7 @@ export default class Menu extends View {
     if (!it) return;
     closeOverlay(props()?.overlay);
     if (it[1] === "project-dock.close") closePane(it[2].pane);
+    else if (it[1] === "project-dock.save") openOverlay({ mod: "project-dock", kind: "popup", width: 240, height: 44, props: { role: "save", ...it[2] } });
     else if (it[1] === "project-dock.rename") openOverlay({ mod: "project-dock", kind: "dialog", width: 400, height: 210, props: { role: "rename", pane: it[2].pane } });
     else if (it[1] === "worktree") openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
     else run(it[1], it[2]);

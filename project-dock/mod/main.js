@@ -16,9 +16,10 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, machines, panes, agents, terminals, run, openOverlay, exec, hc, theme, shared, setShared, watchFolder, window, layout, props, home, readTextFile } from "herdr";
-import { agentRow, subRow, shellRow, tabRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
-import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced, agentFor, liveSpace, plainTerminals, tabEntries, moveTarget } from "./projects.js";
-import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown, closePane, closeTab } from "./overlay.js";
+import { agentRow, subRow, shellRow, tabRow, savedGroupRow, savedRow, tree, byParent, hookSubs, joinSubs, sameApp } from "./agents.js";
+import { groupRows, reposToAdd, projectList, addProject, urgent, fromSpaceFolders, placedOf, placeSpace, reorderProject, naturalProject, prunePlaced, agentFor, liveSpace, plainTerminals, tabEntries, moveTarget, knownFor } from "./projects.js";
+import { savedOf, pruneSaved, removeSaved, touchSaved, resumePlan } from "./saved.js";
+import { Overlay, STORE, store, openMenu, openAdd, openAgents, launch, globalAgent, refreshKnown, closePane, closeTab, knownCache, openSavedMenu } from "./overlay.js";
 
 // A short stable id for an element from any string (a project's key).
 const hash = (s) => [...String(s)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0, 2166136261).toString(36);
@@ -97,6 +98,8 @@ export default class Spaces extends View {
     this.shut = new Set(JSON.parse(localStorage.getItem("agents.folded") ?? "[]"));
     // Groups (split tabs) whose panes are folded here.
     this.foldedTabs = new Set(JSON.parse(localStorage.getItem("tabs.folded") ?? "[]"));
+    // Projects whose Saved group is open here (folded by default).
+    this.savedOpen = new Set(JSON.parse(localStorage.getItem("saved.open") ?? "[]"));
     // Spaces pinned to the top of their project (of the loose spaces, out of one).
     this.pins = new Set(JSON.parse(localStorage.getItem("pins") ?? "[]"));
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
@@ -362,12 +365,40 @@ export default class Spaces extends View {
         const key = `${machine ?? ""}:${p.id}`;
         const head = this.projectHead({ ...p, machine, key, n }, t, collapsed);
         if (this.closed.has(key)) return [head];
+        const saved = collapsed ? [] : this.savedRows({ ...p, machine, key }, t);
         // One space: the project is that space, its agents right under it.
-        if (p.rows.length === 1 && !collapsed) return [head, ...this.agentRows({ ...p.rows[0], inset: true }, t)];
-        return [head, ...pinned(p.rows).flatMap(collapsed ? draw : inset)];
+        if (p.rows.length === 1 && !collapsed) return [head, ...saved, ...this.agentRows({ ...p.rows[0], inset: true }, t)];
+        return [head, ...saved, ...pinned(p.rows).flatMap(collapsed ? draw : inset)];
       }),
       ...pinned(loose).flatMap((r) => draw({ ...r, tree: null, worktree: Boolean(r.g?.linked) })),
     ];
+  }
+
+  // A project's Saved group, first under it when it has any: folded unless opened
+  // here; each row reopens its conversation (a tab in the project's open space, else
+  // a new space) and starts its 30 days again.
+  savedRows(p, t) {
+    const list = savedOf(p, Date.now());
+    if (!list.length) return [];
+    const folded = !this.savedOpen.has(p.key);
+    const fold = (cx) => {
+      folded ? this.savedOpen.add(p.key) : this.savedOpen.delete(p.key);
+      localStorage.setItem("saved.open", JSON.stringify([...this.savedOpen]));
+      cx.notify();
+    };
+    const group = savedGroupRow(hash(p.key), list.length, t, { folded, fold });
+    if (folded) return [group];
+    const known = knownFor(knownCache(), p.machine);
+    const program = known.find((a) => a.key === "claude") ?? null;
+    return [group, ...list.map((e) => savedRow(e, t, {
+      program,
+      open: () => {
+        run(...resumePlan(p, p.machine, p.rows, known, e));
+        setShared(STORE, touchSaved(store(), p.machine, p.id, e.id, Date.now()));
+      },
+      menu: () => openSavedMenu(p.machine, p.id, e.id),
+      close: this.closer(`saved:${p.key}:${e.id}`, () => setShared(STORE, removeSaved(store(), p.machine, p.id, e.id))),
+    }))];
   }
 
   // A project's tile: its color with a white mark, or plain; a branch for a repo, a folder otherwise.
@@ -625,6 +656,8 @@ export default class Spaces extends View {
     const before = store();
     let s = before;
     for (const m of heard) s = prunePlaced(s, m, ids);
+    // Saved conversations Claude Code has deleted by now (30 days without activity).
+    s = pruneSaved(s, null, Date.now());
     if (s !== before) setShared(STORE, s);
   }
 

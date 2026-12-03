@@ -7,16 +7,21 @@
 //   "agent-menu"    the agents a project can start (its ▾): a click starts one, the
 //                   star makes it the project's default
 //   "edit"          a project's name and folder
+//   "save"          saves the Claude conversation of a pane (props.pane, .terminal)
+//                   in its project, says so in a notification and closes itself
+//   "saved-menu"    a saved conversation's right-click menu: Rename…, Remove
+//                   ("rename" with props.saved renames one)
 //   "add"           a new project: its name and folder (Choose… opens the system's
 //                   folder picker on this computer; another machine's is typed)
 // An agent's or terminal's right-click menu is dock-menu, the same one the terminal
 // itself opens (openPaneMenu). Styled like Herdr's menu and prompt.
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces, terminals } from "herdr";
+import { props, closeOverlay, openOverlay, run, theme, shared, setShared, exec, home, pickFolder, knownAgents, panes, agents, spaces, terminals, hc, notify, readTextFile } from "herdr";
 import { session } from "./session.js";
 import { icon } from "./agents.js";
-import { projectList, addProject, removeProject, editProject, taken, closeCommand, closeTabCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown } from "./projects.js";
+import { projectList, addProject, removeProject, editProject, taken, closeCommand, closeTabCommand, setProjectAgent, agentFor, launchPlan, TERMINAL, FALLBACK_AGENT, knownFor, rememberKnown, projectFor, placedOf, repoRoot } from "./projects.js";
+import { parseSession, saveConversation, renameSaved, removeSaved, isClaudeAgent } from "./saved.js";
 
 export const STORE = "project-dock.projects";
 // Projects kept by Paddock, read until this mod writes its own list.
@@ -73,7 +78,8 @@ export class Overlay {
     this.handle = cx.focus_handle();
     if (p.role === "project-menu") { this.handle.focus(); return; }
     if (p.role === "agent-menu") { this.handle.focus(); this.loadAgents(cx); return; }
-    if (p.role === "tab-menu") { this.handle.focus(); return; }
+    if (p.role === "tab-menu" || p.role === "saved-menu") { this.handle.focus(); return; }
+    if (p.role === "save") { this.save(cx); return; }
     const was = p.role === "edit" ? project(p.machine, p.id) : null;
     const field = (value, placeholder) => {
       const input = InputState.new({ value, placeholder });
@@ -83,7 +89,7 @@ export class Overlay {
       return input;
     };
     if (p.role === "rename") {
-      const { name, placeholder } = p.tab ? tabNames(p.tab) : paneNames(p.pane);
+      const { name, placeholder } = p.saved ? savedNames(p) : p.tab ? tabNames(p.tab) : paneNames(p.pane);
       this.name = field(name, placeholder);
       this.path = null;
     } else {
@@ -111,7 +117,26 @@ export class Overlay {
   // The items of whichever menu this is.
   menuItems() {
     const role = props().role;
-    return role === "agent-menu" ? this.agentItems() : role === "tab-menu" ? this.tabItems() : this.items();
+    return role === "agent-menu" ? this.agentItems() : role === "tab-menu" ? this.tabItems() : role === "saved-menu" ? this.savedItems() : this.items();
+  }
+
+  // A saved conversation's menu: Rename… (empty: its conversation's name again), Remove.
+  savedItems() {
+    const { machine, project: pid, id } = props();
+    return [
+      { label: "Rename…", icon: "square-pen", run: () => openRenameSaved(machine, pid, id) },
+      { label: "Remove", icon: "x", line: true, run: () => setShared(STORE, removeSaved(store(), machine, pid, id)) },
+    ];
+  }
+
+  // Saves the pane's conversation, then tells how it went and closes.
+  save(cx) {
+    const p = props();
+    cx.spawn(async () => {
+      const body = await saveFromPane(p.pane, p.terminal).catch(() => "Couldn't save this conversation.");
+      notify({ title: "Saved conversations", body });
+      closeOverlay(p.overlay);
+    });
   }
 
   items() {
@@ -185,7 +210,8 @@ export class Overlay {
     // tab.rename with "" gives the tab its automatic name again: "Group" shows.
     if (p.role === "rename") {
       const name = this.name.value().trim();
-      if (p.tab) run("tab.rename", { id: p.tab, name });
+      if (p.saved) setShared(STORE, renameSaved(store(), p.machine, p.project, p.saved, name));
+      else if (p.tab) run("tab.rename", { id: p.tab, name });
       else run("pane.rename", { pane: p.pane, name });
       closeOverlay(p.overlay);
       return;
@@ -250,7 +276,8 @@ export class Overlay {
 
   render() {
     const t = theme(), p = props();
-    if (["project-menu", "agent-menu", "tab-menu"].includes(p.role)) return this.menuView(t, p);
+    if (["project-menu", "agent-menu", "tab-menu", "saved-menu"].includes(p.role)) return this.menuView(t, p);
+    if (p.role === "save") return div().size_full().p(12).bg(t.popover).text_size(12.5).text_color(t.dim).child("Saving the conversation…");
     const edit = p.role === "edit";
     const button = (id, text, primary, action) => h_flex().id(id).h(32).px(14).flex_none().items_center().rounded(8)
       .border_1().border_color(primary ? t.solid : t.input).bg(primary ? t.solid : t.raised)
@@ -302,18 +329,61 @@ export function tabNames(tab) {
   return { name: c?.named ? c.name : "", placeholder: "Group" };
 }
 
+// dock-menu shows Save conversation for a Claude Code agent on this computer.
+function savable(pane) {
+  const a = agents().find((x) => x.pane === pane);
+  const tab = panes().find((x) => x.pane === pane)?.tab;
+  const space = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === tab));
+  return isClaudeAgent(a) && Boolean(space) && !space.machine;
+}
+
+// A saved conversation's own name, and its conversation's (shown without one).
+function savedNames({ machine, project: pid, saved }) {
+  const e = (project(machine, pid)?.saved ?? []).find((x) => x.id === saved);
+  return { name: e?.name ?? "", placeholder: e?.title ?? "" };
+}
+
+// The conversation Claude Code runs in a terminal: its foreground process's pid
+// (hc get), then ~/.claude/sessions/<pid>.json for the id and folder. Saved in the
+// project the pane's space was dragged into, else the one its repo or folder is in.
+// Returns what the notification says.
+async function saveFromPane(pane, terminal) {
+  const r = await hc(["get", terminal, "--json"]).catch(() => null);
+  let info = null;
+  try { info = r?.code === 0 ? JSON.parse(r.stdout) : null; } catch { /* none */ }
+  const pid = info?.foreground?.pid;
+  const conv = parseSession(pid ? await readTextFile(`${home()}/.claude/sessions/${pid}.json`).catch(() => null) : null);
+  if (!conv?.folder) return "No Claude conversation found in this terminal.";
+  const tab = panes().find((x) => x.pane === pane)?.tab;
+  const space = spaces().find((s) => (s.tabs ?? []).some((c) => c.id === tab));
+  const machine = space?.machine ?? null;
+  const git = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: conv.folder }).catch(() => null);
+  const repo = git?.code === 0 ? repoRoot(git.stdout.trim()) : null;
+  const s = store(), list = projectList(s, machine);
+  const dragged = space ? placedOf(s, machine)[space.id] : null;
+  const target = (dragged && list.find((x) => x.id === dragged)) || projectFor(list, { place: conv.folder, repo });
+  if (!target) return `No project holds ${conv.folder}. Add it as a project first.`;
+  const { name, placeholder } = paneNames(pane);
+  const title = name || placeholder;
+  const { store: next, added } = saveConversation(s, machine, target.id, { id: conv.id, title, folder: conv.folder }, Date.now());
+  if (!added) return `Already saved in ${target.name}.`;
+  setShared(STORE, next);
+  return `Saved “${title}” in ${target.name}.`;
+}
+
 export function paneNames(pane) {
   const p = panes().find((x) => x.pane === pane), a = agents().find((x) => x.pane === pane);
   return { name: p?.name ?? "", placeholder: (a && session(a)) || p?.program?.name || "Terminal" };
 }
 // dock-menu's pane items, as when the terminal itself is right-clicked. Its height
-// fits them: Rename, Split right, Split down, Zoom, the right-click switch, Send back
-// (a kept sub-agent only) and, after a line, Close pane.
+// fits them: Rename, Save conversation (a local Claude agent only), Split right, Split
+// down, Zoom, the right-click switch, Send back (a kept sub-agent only) and, after a
+// line, Close pane.
 export function openPaneMenu(pane, terminal) {
   const all = terminals();
   const term = all.find((x) => x.address === terminal);
   const parent = term?.parent && all.some((x) => x.address === term.parent);
-  const items = 5 + (term ? 1 : 0) + (parent ? 1 : 0);
+  const items = 5 + (term ? 1 : 0) + (parent ? 1 : 0) + (savable(pane) ? 1 : 0);
   return openOverlay({ mod: "dock-menu", kind: "popup", width: 220, height: items * 31 + 9 + 10, props: { tab: "pane", target: { pane, terminal } } });
 }
 // Also opened by dock-menu (the terminal right-click menu's Rename): the same size there.
@@ -323,4 +393,7 @@ export const openRenameTab = (tab) => open({ role: "rename", tab }, { kind: "dia
 export const openMenu = (machine, id, space = null) => open({ role: "project-menu", machine, id, space }, { kind: "popup", width: 200, height: 150 });
 export const openAgents = (machine, id, space = null) => open({ role: "agent-menu", machine, id, space }, { kind: "popup", width: 260, height: 340 });
 export const openEdit = (machine, id) => open({ role: "edit", machine, id }, { kind: "dialog", width: 460, height: 300 });
+export const openSave = (pane, terminal) => open({ role: "save", pane, terminal }, { kind: "popup", width: 240, height: 44 });
+export const openSavedMenu = (machine, pid, id) => open({ role: "saved-menu", machine, project: pid, id }, { kind: "popup", width: 180, height: 90 });
+export const openRenameSaved = (machine, pid, saved) => open({ role: "rename", machine, project: pid, saved }, { kind: "dialog", width: 400, height: 210 });
 export const openAdd = (machine) => open({ role: "add", machine }, { kind: "dialog", width: 460, height: 300 });
