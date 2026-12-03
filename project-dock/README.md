@@ -54,11 +54,11 @@ A herdr-app sidebar where a **project and its space are one thing**.
 M=~/.config/herdr-app/mods/project-dock
 mkdir -p $M && cp -R mod/. $M/
 herdr-app check $M
-herdr-app do layout.clone '{"name":"main","as":"main-dock"}'
+herdr-app do layout.clone '{"name":"main","as":"Projects"}'
 ```
 
-In `~/.config/herdr-app/layouts/main-dock.json`, set the block whose `content.mod` is
-`spaces` to `project-dock`.
+In `~/.config/herdr-app/layouts/Projects.json`, set the `content` of the block whose `id` is
+`spaces` to `{ "mod": "project-dock" }`.
 
 Also install `dock-menu` (the rows' right-click menu needs it) and, for the terminal
 right-click menu's Rename, add
