@@ -12,6 +12,8 @@ This mod remembers which Claude conversation runs in each terminal, and on start
 - **When**: Claude Code writes `~/.claude/sessions/<pid>.json` while it runs and rewrites it on
   `/clear` and `/resume`. The mod watches that folder (no polling, no hooks) and also re-saves
   when a Claude agent starts or ends. The terminal → pid link comes from `hc get` (cached).
+- **When it is forgotten**: 60 seconds after its Claude ends. A shutdown can end the terminals
+  while Herdr is still running, and forgetting them at once would leave nothing to resume.
 - **What comes back**: only terminals whose shell is new (the core lost them). Quitting Claude
   by hand keeps the same shell, so it is not reopened.
 - A notification says how many conversations were reopened.

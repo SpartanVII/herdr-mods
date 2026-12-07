@@ -1,5 +1,5 @@
 // node tests/resume.test.mjs: which Claude conversations are saved, and which come back.
-import { isClaude, parseSession, resumeCommand, shouldResume, claudeAddresses, sameSaved } from "../mod/resume.js";
+import { isClaude, parseSession, resumeCommand, shouldResume, claudeAddresses, keepMissing, sameSaved } from "../mod/resume.js";
 
 let bad = 0, count = 0;
 const check = (what, got, want) => {
@@ -46,6 +46,17 @@ check("claude agents here", claudeAddresses([
   agent("t3", null, "claude"),
   agent("vps/t4", "claude-code", "claude"),
 ]), ["t1", "t3"]);
+
+// A conversation whose Claude ended stays saved for a while: a shutdown ends them all first.
+const a = { session: ID, cwd: "a", shell: 1 }, b = { session: ID, cwd: "b", shell: 2 };
+const gone = {};
+check("shutdown: all kept", keepMissing({ t1: a, t2: b }, {}, gone, 1000, 60000), { t1: a, t2: b });
+check("one came back", keepMissing({ t1: a, t2: b }, { t2: b }, gone, 30000, 60000), { t2: b, t1: a });
+check("only the other is missing", gone, { t1: 1000 });
+check("quit: forgotten after the wait", keepMissing({ t1: a, t2: b }, { t2: b }, gone, 61000, 60000), { t2: b });
+check("nothing missing", gone, {});
+check("new conversation replaces the old one", keepMissing({ t1: a }, { t1: b }, gone, 0, 60000), { t1: b });
+check("nothing saved, nothing running", keepMissing(undefined, {}, gone, 0, 60000), {});
 
 // Saved only when something changed.
 check("same", sameSaved({ t1: { session: ID, cwd: "a", shell: 1 } }, { t1: { session: ID, cwd: "a", shell: 1 } }), true);

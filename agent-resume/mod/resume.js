@@ -50,3 +50,19 @@ export function claudeAddresses(list) {
 
 const norm = (m) => JSON.stringify(Object.keys(m ?? {}).sort().map((k) => [k, m[k].session, m[k].cwd, m[k].shell]));
 export const sameSaved = (a, b) => norm(a) === norm(b);
+
+// What to save: `next` (the conversations running now) plus the saved ones that went
+// missing less than `wait` ms ago. A shutdown ends Claude and its terminals while Herdr
+// is still running; forgetting them at once would leave nothing to resume after it.
+// `gone` ({ [address]: when it went missing }) is the caller's, updated here.
+export function keepMissing(saved, next, gone, now, wait) {
+  const out = { ...next };
+  for (const address of Object.keys(gone)) if (address in next || !(address in (saved ?? {}))) delete gone[address];
+  for (const [address, entry] of Object.entries(saved ?? {})) {
+    if (address in next) continue;
+    gone[address] ??= now;
+    if (now - gone[address] < wait) out[address] = entry;
+    else delete gone[address];
+  }
+  return out;
+}

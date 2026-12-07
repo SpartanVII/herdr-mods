@@ -14,7 +14,7 @@
 
 import { View, div } from "gpui-kit";
 import { agents, checking, closeOverlay, hc, home, machines, notify, openOverlay, props, readTextFile, setShared, shared, watchFolder } from "herdr";
-import { claudeAddresses, parseSession, resumeCommand, sameSaved, shouldResume } from "./resume.js";
+import { claudeAddresses, keepMissing, parseSession, resumeCommand, sameSaved, shouldResume } from "./resume.js";
 
 const NAME = "agent-resume";
 // { [address]: { session, cwd, shell } }: shell is the terminal's own pid (its shell).
@@ -22,6 +22,8 @@ const KEY = "agent-resume.claude";
 const SESSIONS = `${home()}/.claude/sessions`;
 const QUIET = 1500;
 const READY_WAIT = 30000;
+// How long a conversation stays saved after its Claude ends, so a shutdown keeps it.
+const FORGET = 60000;
 
 async function terminal(address) {
   try {
@@ -53,6 +55,8 @@ export default class AgentResume extends View {
     }
     // address -> foreground pid of its Claude, so `hc get` runs only for new agents.
     this.pids = {};
+    // address -> when its Claude went missing (see keepMissing).
+    this.gone = {};
     cx.spawn(async (cx) => {
       await this.ready(cx);
       await this.restore();
@@ -87,7 +91,7 @@ export default class AgentResume extends View {
   watch(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
-        await this.sync();
+        await this.sync(cx);
         const folder = watchFolder(SESSIONS);
         const kick = new Promise((resolve) => { this.kick = resolve; });
         // A missing folder (Claude never ran) rejects: then only agent changes wake it.
@@ -100,7 +104,7 @@ export default class AgentResume extends View {
 
   // Saves which conversation each local Claude agent is on. Unchanged when Herdr can't
   // be asked, so a hiccup never forgets a conversation.
-  async sync() {
+  async sync(cx) {
     const next = {};
     for (const address of claudeAddresses(agents())) {
       const found = await this.lookup(address);
@@ -108,7 +112,19 @@ export default class AgentResume extends View {
       if (found) next[address] = found;
     }
     for (const address of Object.keys(this.pids)) if (!(address in next)) delete this.pids[address];
-    if (!sameSaved(shared(KEY), next)) setShared(KEY, next);
+    const keep = keepMissing(shared(KEY), next, this.gone, Date.now(), FORGET);
+    if (!sameSaved(shared(KEY), keep)) setShared(KEY, keep);
+    // Look again once the wait is over, to forget the ones that were really quit.
+    if (Object.keys(this.gone).length && !this.recheck) {
+      this.recheck = true;
+      cx.spawn(async (cx) => {
+        while (Object.keys(this.gone).length) {
+          await cx.sleep(FORGET / 4);
+          this.kick?.();
+        }
+        this.recheck = false;
+      });
+    }
   }
 
   // { session, cwd, shell } for an address, null when its Claude has no session file,
